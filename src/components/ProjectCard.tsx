@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { Project, Bid, BaseUser, ProjectMilestone } from "../types";
 import {
@@ -47,9 +47,10 @@ import {
   Heart,
 } from "lucide-react";
 import { isProjectFavorite, toggleFavoriteProject, FAVORITES_EVENT } from "../utils/favoritesStorage";
+import { isProjectPinnedToMap, togglePinProjectToMap, SAVED_LOCATIONS_EVENT } from "../utils/savedLocations";
 import ProjectMiniMap from "./ProjectMiniMap";
 import PropertyCoordinateThumbnailMap from "./PropertyCoordinateThumbnailMap";
-import { CITIES, getDistance } from "../data/cities";
+import { CITIES, findCity, getDistance } from "../data/cities";
 import { monetizationService } from "../services/monetizationService";
 import ProjectShareImageGenerator from "./ProjectShareImageGenerator";
 import { applyOpenGraphMetaTags, generateProjectOGImage } from "../services/openGraphGenerator";
@@ -60,7 +61,7 @@ import InvoiceEstimateGeneratorModal from "./InvoiceEstimateGeneratorModal";
 import MilestoneEscrowManagerModal from "./MilestoneEscrowManagerModal";
 import BeforeAfterShowcaseModal from "./BeforeAfterShowcaseModal";
 import MaterialAndPermitEstimatorModal from "./MaterialAndPermitEstimatorModal";
-import ProjectMilestoneTracker from "./project-board/ProjectMilestoneTracker";
+import ProjectMilestoneTracker, { getMilestoneSummary } from "./project-board/ProjectMilestoneTracker";
 
 interface ProjectCardProps {
   key?: string | number;
@@ -150,6 +151,36 @@ function ProjectCardComponent({
   };
 
   const isFavorited = typeof externalIsFavorite === "boolean" ? externalIsFavorite : localIsFavorite;
+
+  const [isPinnedToMap, setIsPinnedToMap] = useState<boolean>(() => isProjectPinnedToMap(project.id));
+
+  useEffect(() => {
+    const handleSavedLocationsUpdate = (e: any) => {
+      if (e?.detail?.projectId === project.id) {
+        setIsPinnedToMap(Boolean(e.detail.isPinned));
+      } else if (!e?.detail?.projectId || e?.detail?.projectId === "*") {
+        setIsPinnedToMap(isProjectPinnedToMap(project.id));
+      }
+    };
+    window.addEventListener(SAVED_LOCATIONS_EVENT, handleSavedLocationsUpdate);
+    return () => {
+      window.removeEventListener(SAVED_LOCATIONS_EVENT, handleSavedLocationsUpdate);
+    };
+  }, [project.id]);
+
+  const handleTogglePinToMap = (e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const { isPinned } = togglePinProjectToMap(project);
+    setIsPinnedToMap(isPinned);
+    setShareSuccessToast(
+      isPinned
+        ? "📍 Pinned to 'My Saved Locations' map layer!"
+        : "Unpinned from map layer"
+    );
+    setTimeout(() => {
+      setShareSuccessToast(null);
+    }, 2500);
+  };
 
   const [isExpanded, setIsExpanded] = useState(false);
   const [showQuickBidModal, setShowQuickBidModal] = useState(false);
@@ -311,6 +342,66 @@ function ProjectCardComponent({
     },
   ];
 
+  const normalizedDamageAnalysis = useMemo(() => {
+    if (!project?.damageScanAnalysis) return null;
+    let d: any = project.damageScanAnalysis;
+    if (typeof d === "string") {
+      try {
+        d = JSON.parse(d);
+      } catch {
+        return {
+          summary: String(d),
+          damageSeverity: "Moderate Repair" as const,
+          estimatedLaborHours: "4 - 8 Hours",
+          recommendedTrade: "General Repair",
+          detectedIssues: [String(d)],
+          suggestedMaterials: [],
+          estCostRange: "$200 - $600",
+        };
+      }
+    }
+    if (!d || typeof d !== "object") return null;
+
+    let summaryStr = "Visual scope diagnostic complete.";
+    if (typeof d.summary === "string") {
+      summaryStr = d.summary;
+    } else if (d.summary && typeof d.summary === "object") {
+      summaryStr = d.summary.description || d.summary.text || d.summary.title || JSON.stringify(d.summary);
+    } else if (Array.isArray(d.detectedIssues) && d.detectedIssues.length > 0) {
+      summaryStr = String(d.detectedIssues[0]);
+    }
+
+    let severityStr: string = "Moderate Repair";
+    if (typeof d.damageSeverity === "string") {
+      severityStr = d.damageSeverity;
+    } else if (d.severity && typeof d.severity === "string") {
+      severityStr = d.severity;
+    }
+
+    const tradeStr = typeof d.recommendedTrade === "string" ? d.recommendedTrade : "General Repair";
+    const hoursStr = typeof d.estimatedLaborHours === "string" ? d.estimatedLaborHours : "3 - 6 Hours";
+    const costStr = typeof d.estCostRange === "string" ? d.estCostRange : "$250 - $650";
+    const issuesArr: string[] = Array.isArray(d.detectedIssues)
+      ? d.detectedIssues.map((item: any) => (typeof item === "string" ? item : (item?.issue || item?.name || JSON.stringify(item))))
+      : [];
+    const materialsArr: any[] = Array.isArray(d.suggestedMaterials) ? d.suggestedMaterials : [];
+
+    return {
+      summary: summaryStr,
+      damageSeverity: severityStr,
+      recommendedTrade: tradeStr,
+      estimatedLaborHours: hoursStr,
+      estCostRange: costStr,
+      detectedIssues: issuesArr,
+      suggestedMaterials: materialsArr,
+    };
+  }, [project?.damageScanAnalysis]);
+
+  const projectCity = project.city || "Austin";
+  const projectState = project.state || "TX";
+  const projectBudget = typeof project.budget === "number" && !isNaN(project.budget) ? project.budget : 0;
+  const projectTitle = typeof project.title === "string" ? project.title : "Home Improvement Project";
+
   const isOwner = currentUser && currentUser.id === project.customerId;
   const isAcceptedContractor = currentUser && currentUser.id === project.acceptedContractorId;
   const isFullyAgreedAndAccepted = project.status === "accepted" || project.status === "completed";
@@ -318,35 +409,49 @@ function ProjectCardComponent({
   const isLeadPurchased = monetizationService.isLeadUnlocked(project.id, currentUser?.id);
   const canSeePrivateDetails = isOwner || (isAcceptedContractor && isFullyAgreedAndAccepted) || isLeadPurchased || isProContractor;
   const contractorBidsCount = currentUser?.role === "contractor" ? bids.filter((b) => b.contractorId === currentUser?.id).length : 0;
-  const projectServiceFee = project.budget <= 25000 ? 7.99 : 20;
+  const projectServiceFee = projectBudget <= 25000 ? 7.99 : 20;
 
   const baseCity = currentCityName || currentUser?.city || "Austin";
-  const userCityObj = CITIES.find((c) => c.name.toLowerCase() === baseCity.toLowerCase()) || CITIES[0];
-  const projectCityObj = CITIES.find((c) => c.name.toLowerCase() === project.city.toLowerCase()) || CITIES[0];
+  const userCityObj = findCity(baseCity) || CITIES[0];
+  const projectCityObj = (project.zipCode && findCity(project.zipCode)) || (projectCity && findCity(`${projectCity}, ${projectState}`)) || (projectCity && findCity(projectCity)) || CITIES[0];
   const computedDistance = distanceToProject !== undefined && distanceToProject !== null
     ? distanceToProject
     : getDistance(userCityObj.lat, userCityObj.lng, projectCityObj.lat, projectCityObj.lng);
 
   const isZeroBid = bids.length === 0 && (project.status === "open" || project.status === "bid_placed");
 
-  // Handle native Web Share API
+  // Handle native Web Share API (mobile & desktop) with clipboard / Share Studio fallback
   const handleNativeShare = async (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    const shareUrl = `https://hotspotworkshop.com/project/${project.id}`;
-    const shareData = {
-      title: `${project.title} - Hot Spot Workshop`,
-      text: `Check out this project opportunity: "${project.title}" in ${project.city}, ${project.state}. Est. Budget: $${project.budget.toLocaleString()}. 100% Free Bidding for contractors!`,
+    const shareUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}${window.location.pathname}?tab=projects&project=${encodeURIComponent(project.id)}`
+        : `https://ais-pre-yaiifluez2zxlko2ms2xjf-162874424125.us-west1.run.app/?tab=projects&project=${encodeURIComponent(project.id)}`;
+    const shareData: ShareData = {
+      title: `${projectTitle} – Hot Spot Workshop`,
+      text: `Check out this job listing: "${projectTitle}" in ${projectCity}, ${projectState} ($${projectBudget.toLocaleString()} budget) on Hot Spot Workshop.`,
       url: shareUrl,
     };
 
-    if (typeof navigator !== "undefined" && navigator.share && navigator.canShare && navigator.canShare(shareData)) {
+    const hasWebShare =
+      typeof navigator !== "undefined" && typeof navigator.share === "function";
+    const canShareData =
+      hasWebShare &&
+      (typeof navigator.canShare !== "function" || navigator.canShare(shareData));
+
+    if (hasWebShare && canShareData) {
       try {
         await navigator.share(shareData);
+        setShareSuccessToast("Job listing shared via Web Share!");
+        setTimeout(() => {
+          setShareSuccessToast(null);
+        }, 2500);
         return;
       } catch (err: any) {
-        if (err.name !== "AbortError") {
-          console.warn("Native share failed, falling back to copy:", err);
+        if (err?.name === "AbortError") {
+          return;
         }
+        console.warn("Native Web Share unavailable or blocked, falling back to clipboard:", err);
       }
     }
 
@@ -354,17 +459,19 @@ function ProjectCardComponent({
       try {
         await navigator.clipboard.writeText(shareUrl);
         setCopied(true);
-        setShareSuccessToast("Link copied to clipboard!");
+        setShareSuccessToast("Job link copied to clipboard — ready to share!");
         setTimeout(() => {
           setCopied(false);
           setShareSuccessToast(null);
         }, 2500);
+        return;
       } catch {
         setShowShareModal(true);
+        return;
       }
-    } else {
-      setShowShareModal(true);
     }
+
+    setShowShareModal(true);
   };
 
   const handleOpenShareModal = async () => {
@@ -493,6 +600,49 @@ function ProjectCardComponent({
               <span>Share via QR Code</span>
             </button>
 
+            {/* Visual map-pin indicator next to toggle button in header for immediate visual feedback */}
+            {isPinnedToMap && (
+              <span
+                onClick={() => onViewOnMap && onViewOnMap(project.id)}
+                className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-1 rounded-lg bg-amber-500/15 text-amber-800 border border-amber-500/30 shadow-2xs animate-in fade-in zoom-in-95 ${
+                  onViewOnMap ? "cursor-pointer hover:bg-amber-500/25 transition" : ""
+                }`}
+                title="Exact location saved to 'My Saved Locations' map layer. Click to view on map."
+                id={`pinned-indicator-${project.id}`}
+              >
+                <MapPin className="w-3.5 h-3.5 fill-amber-500 text-amber-600 animate-pulse" />
+                <span className="hidden sm:inline">Pinned to Map</span>
+              </span>
+            )}
+
+            {/* Persistent Pin-to-Map Toggle Button */}
+            <button
+              type="button"
+              onClick={handleTogglePinToMap}
+              className={`p-1.5 rounded-lg border transition-all duration-200 cursor-pointer flex items-center justify-center gap-1 active:scale-90 ${
+                isPinnedToMap
+                  ? "bg-amber-100 border-amber-400 text-amber-900 shadow-2xs hover:bg-amber-200 ring-2 ring-amber-400/30"
+                  : "bg-white border-zinc-200 text-zinc-400 hover:text-amber-700 hover:border-amber-300 hover:bg-amber-50/60"
+              }`}
+              title={
+                isPinnedToMap
+                  ? "Remove from 'My Saved Locations' map layer"
+                  : "Pin coordinates to 'My Saved Locations' map layer"
+              }
+              aria-label={
+                isPinnedToMap
+                  ? "Remove project from my saved map locations"
+                  : "Pin project coordinates to my saved map locations"
+              }
+              id={`pin-to-map-btn-${project.id}`}
+            >
+              <MapPin
+                className={`w-4 h-4 transition-all duration-200 ${
+                  isPinnedToMap ? "fill-amber-500 text-amber-600 scale-110" : "text-zinc-400 hover:text-amber-600"
+                }`}
+              />
+            </button>
+
             {/* Favorite / Heart Toggle Button */}
             <button
               type="button"
@@ -516,11 +666,18 @@ function ProjectCardComponent({
             <button
               type="button"
               onClick={handleNativeShare}
-              className="p-1 text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100 rounded-lg transition cursor-pointer"
-              title="Share job opportunity"
+              className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border transition shadow-3xs cursor-pointer active:scale-95 ${
+                copied
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                  : "bg-white border-zinc-200 text-zinc-700 hover:text-zinc-950 hover:border-zinc-300 hover:bg-zinc-50"
+              }`}
+              title="Share job listing via native share sheet or copy link"
+              aria-label={`Share ${projectTitle}`}
               id={`share-btn-${project.id}`}
+              data-testid={`share-btn-${project.id}`}
             >
-              <Share2 className="w-4 h-4" />
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-blue-600" />}
+              <span>{copied ? "Copied" : "Share"}</span>
             </button>
           </div>
         </div>
@@ -548,7 +705,7 @@ function ProjectCardComponent({
 
             <div className="text-right shrink-0">
               <div className="text-lg sm:text-xl font-display font-black text-emerald-700">
-                ${project.budget.toLocaleString()}
+                ${projectBudget.toLocaleString()}
               </div>
               <div className="text-[10px] text-zinc-400 font-medium">
                 ${projectServiceFee}.00 escrow fee
@@ -599,7 +756,7 @@ function ProjectCardComponent({
               </div>
 
               {/* AI Damage / Material Scope Badge if available */}
-              {project.damageScanAnalysis && (
+              {normalizedDamageAnalysis && (
                 <div className="bg-gradient-to-r from-blue-50 via-indigo-50/50 to-blue-50 border border-blue-200/80 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="p-1 bg-blue-600 text-white rounded-lg shrink-0">
@@ -609,17 +766,17 @@ function ProjectCardComponent({
                       <div className="flex items-center gap-1.5">
                         <span className="font-extrabold text-blue-950 text-[11px]">AI Damage Diagnosis:</span>
                         <span className={`text-[10px] font-black uppercase px-1.5 py-0.2 rounded-md ${
-                          project.damageScanAnalysis.damageSeverity === "Severe Structural" || project.damageScanAnalysis.damageSeverity === "Emergency Hazard"
+                          normalizedDamageAnalysis.damageSeverity === "Severe Structural" || normalizedDamageAnalysis.damageSeverity === "Emergency Hazard"
                             ? "bg-rose-100 text-rose-800"
-                            : project.damageScanAnalysis.damageSeverity === "Moderate Repair"
+                            : normalizedDamageAnalysis.damageSeverity === "Moderate Repair"
                             ? "bg-amber-100 text-amber-800"
                             : "bg-emerald-100 text-emerald-800"
                         }`}>
-                          {project.damageScanAnalysis.damageSeverity}
+                          {normalizedDamageAnalysis.damageSeverity}
                         </span>
                       </div>
                       <p className="text-[11px] text-blue-900/80 truncate font-medium">
-                        {project.damageScanAnalysis.summary}
+                        {normalizedDamageAnalysis.summary}
                       </p>
                     </div>
                   </div>
@@ -659,7 +816,7 @@ function ProjectCardComponent({
             </div>
           )}
 
-          {/* Milestone Progress & Partial Escrow Payout Tracker */}
+          {/* Milestone Progress & Dual Sign-Off Tracker */}
           {(project.status === "accepted" || project.status === "completed" || (project.agreedByCustomer && project.agreedByContractor) || showInCardMilestones) ? (
             <div className="pt-2 animate-in fade-in" id={`milestone-tracker-wrapper-${project.id}`}>
               <ProjectMilestoneTracker
@@ -673,25 +830,58 @@ function ProjectCardComponent({
                 onCompleteProject={onCompleteProject}
               />
             </div>
-          ) : (
-            <div className="pt-1.5">
-              <button
-                type="button"
-                onClick={() => setShowInCardMilestones(true)}
-                className="w-full py-2.5 px-3.5 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50 hover:from-emerald-100 hover:to-teal-100 border border-emerald-300 rounded-xl text-emerald-950 font-extrabold text-xs flex items-center justify-between transition cursor-pointer shadow-3xs group"
-                id={`open-milestone-tracker-btn-${project.id}`}
-              >
-                <span className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>Staged Escrow Milestone Tracker (Demo, Rough-in, Finish Payouts)</span>
-                </span>
-                <span className="text-[11px] font-black text-emerald-700 flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                  <span>Open Tracker</span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </span>
-              </button>
-            </div>
-          )}
+          ) : (() => {
+            const summary = getMilestoneSummary(project);
+            return (
+              <div className="pt-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowInCardMilestones(true)}
+                  className="w-full py-2.5 px-3.5 bg-white hover:bg-zinc-50 border border-zinc-200 rounded-xl text-zinc-900 text-xs transition cursor-pointer space-y-2 text-left"
+                  id={`open-milestone-tracker-btn-${project.id}`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 font-bold min-w-0 truncate">
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="truncate">Phase Milestones &amp; Sign-Off</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-zinc-500 flex items-center gap-1.5 shrink-0 tabular-nums">
+                      <span>
+                        {summary.signedOffCount}/{summary.totalCount} signed off
+                        {summary.awaitingHomeownerCount > 0 ? ` · ${summary.awaitingHomeownerCount} awaiting` : ""}
+                      </span>
+                      <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden flex gap-0.5">
+                    {summary.milestones.map((m) => (
+                      <div
+                        key={m.id}
+                        style={{
+                          width: `${
+                            summary.totalAllocatedPercent > 0
+                              ? (Math.max(1, Number(m.percentage) || 1) / summary.totalAllocatedPercent) * 100
+                              : 100 / Math.max(1, summary.totalCount)
+                          }%`,
+                        }}
+                        className={`h-full rounded-xs ${
+                          m.status === "approved_released"
+                            ? "bg-emerald-600"
+                            : m.status === "submitted"
+                            ? "bg-amber-500"
+                            : m.revisionNotes
+                            ? "bg-rose-500"
+                            : m.status === "in_progress"
+                            ? "bg-blue-600"
+                            : "bg-zinc-200"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </button>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -727,6 +917,22 @@ function ProjectCardComponent({
             >
               <QrCode className="w-3.5 h-3.5 text-amber-600" />
               <span>Share via QR Code</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNativeShare}
+              className={`inline-flex items-center gap-1.5 text-xs font-bold px-3 py-2 rounded-xl border transition shadow-3xs cursor-pointer active:scale-95 ${
+                copied
+                  ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                  : "bg-white hover:bg-blue-50/70 text-zinc-700 hover:text-blue-900 border-zinc-200 hover:border-blue-300"
+              }`}
+              title="Share job listing with native mobile/desktop share sheet"
+              id={`footer-share-btn-${project.id}`}
+              data-testid={`footer-share-btn-${project.id}`}
+            >
+              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-blue-600" />}
+              <span>{copied ? "Link Copied" : "Share"}</span>
             </button>
           </div>
 
@@ -1419,7 +1625,7 @@ function ProjectCardComponent({
       )}
 
       {/* 8. AI Damage Diagnostic & Material Scope Sheet Modal */}
-      {showScopeModal && project.damageScanAnalysis && (
+      {showScopeModal && normalizedDamageAnalysis && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-60 overflow-y-auto" role="dialog" aria-modal="true">
           <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-zinc-200 p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-zinc-150 pb-4">
@@ -1450,25 +1656,25 @@ function ProjectCardComponent({
               <div className="flex items-center justify-between">
                 <span className="text-xs font-black uppercase text-zinc-500">Identified Trade Scope</span>
                 <span className="bg-blue-100 text-blue-800 text-xs font-extrabold px-2.5 py-0.5 rounded-full">
-                  {project.damageScanAnalysis.recommendedTrade}
+                  {normalizedDamageAnalysis.recommendedTrade}
                 </span>
               </div>
               <p className="text-xs text-zinc-700 leading-relaxed font-medium">
-                {project.damageScanAnalysis.summary}
+                {normalizedDamageAnalysis.summary}
               </p>
               
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
                 <div className="bg-white p-2.5 rounded-xl border border-zinc-200">
                   <span className="text-[10px] text-zinc-400 font-bold block uppercase">Labor Hours</span>
-                  <span className="text-sm font-extrabold text-zinc-900">{project.damageScanAnalysis.estimatedLaborHours}</span>
+                  <span className="text-sm font-extrabold text-zinc-900">{normalizedDamageAnalysis.estimatedLaborHours}</span>
                 </div>
                 <div className="bg-white p-2.5 rounded-xl border border-zinc-200">
                   <span className="text-[10px] text-zinc-400 font-bold block uppercase">Severity</span>
-                  <span className="text-sm font-extrabold text-rose-700">{project.damageScanAnalysis.damageSeverity}</span>
+                  <span className="text-sm font-extrabold text-rose-700">{normalizedDamageAnalysis.damageSeverity}</span>
                 </div>
                 <div className="bg-white p-2.5 rounded-xl border border-zinc-200 col-span-2 sm:col-span-1">
                   <span className="text-[10px] text-zinc-400 font-bold block uppercase">Cost Range</span>
-                  <span className="text-sm font-extrabold text-emerald-700">{project.damageScanAnalysis.estCostRange}</span>
+                  <span className="text-sm font-extrabold text-emerald-700">{normalizedDamageAnalysis.estCostRange}</span>
                 </div>
               </div>
             </div>
@@ -1477,7 +1683,7 @@ function ProjectCardComponent({
             <div className="space-y-2">
               <h4 className="text-xs font-black uppercase text-zinc-900 tracking-wider">Detected Conditions</h4>
               <div className="flex flex-wrap gap-1.5">
-                {project.damageScanAnalysis.detectedIssues.map((issue, idx) => (
+                {normalizedDamageAnalysis.detectedIssues.map((issue, idx) => (
                   <span key={idx} className="bg-rose-50 text-rose-800 border border-rose-200 text-xs font-semibold px-2.5 py-1 rounded-xl">
                     ⚠️ {issue}
                   </span>
@@ -1494,7 +1700,7 @@ function ProjectCardComponent({
                 </span>
               </div>
               <div className="space-y-2">
-                {project.damageScanAnalysis.suggestedMaterials.map((mat, idx) => {
+                {normalizedDamageAnalysis.suggestedMaterials.map((mat, idx) => {
                   const matName = typeof mat === "string" ? mat : mat.name;
                   const matQty = typeof mat === "string" ? "1 unit" : (mat.quantity || "1 unit");
                   const matPrice = typeof mat === "string" ? "Wholesale Price" : (mat.estimatedPrice || "In Stock");
@@ -1552,7 +1758,11 @@ function ProjectCardComponent({
           project={project}
           currentUserRole={currentUser?.role}
           onUpdateMilestones={(updatedMs) => {
-            project.milestones = updatedMs;
+            if (onUpdateMilestones) {
+              onUpdateMilestones(project.id, updatedMs);
+            } else {
+              project.milestones = updatedMs;
+            }
           }}
         />
       )}

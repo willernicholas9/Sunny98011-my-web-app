@@ -155,44 +155,19 @@ export default function Navbar({
               🛠️ My Dashboard Console
             </button>
             {(currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185" || currentUser?.email?.toLowerCase().includes("willernicholas")) && (
-              <>
-                <button
-                  onClick={() => onChangeTab("outreach")}
-                  className={`px-4 py-2 text-xs font-bold rounded-xl transition duration-150 ${
-                    activeTab === "outreach"
-                      ? "bg-amber-100 text-amber-900 shadow-3xs font-extrabold"
-                      : "text-zinc-650 hover:bg-zinc-50 hover:text-zinc-900"
-                  }`}
-                  id="nav-tab-outreach"
-                >
-                  📣 Outreach & Campaigns
-                </button>
-                <button
-                  onClick={() => onChangeTab("ai_agent")}
-                  className={`px-4 py-2 text-xs font-bold rounded-xl transition duration-150 flex items-center gap-1.5 ${
-                    activeTab === "ai_agent"
-                      ? "bg-red-600 text-white shadow-md animate-pulse font-extrabold"
-                      : "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
-                  }`}
-                  id="nav-tab-ai-agent"
-                  title="Autonomous AI Advertising & System Installer Agent"
-                >
-                  <Bot className="w-4 h-4 text-red-600 group-hover:animate-bounce inline" />
-                  <span>🤖 AI Ad Agent</span>
-                </button>
-                <button
-                  onClick={() => onChangeTab("owner_suite")}
-                  className={`px-4 py-2 text-xs font-black rounded-xl transition duration-150 flex items-center gap-1.5 ${
-                    activeTab === "owner_suite"
-                      ? "bg-amber-500 text-zinc-950 shadow-md ring-2 ring-amber-300 font-extrabold"
-                      : "bg-amber-100/80 text-amber-950 hover:bg-amber-200 border border-amber-300"
-                  }`}
-                  id="nav-tab-owner-suite"
-                  title="Platform Creator & Owner Executive Suite"
-                >
-                  <span>👑 Owner Console</span>
-                </button>
-              </>
+              <button
+                onClick={() => onChangeTab("owner_suite")}
+                className={`px-4 py-2 text-xs font-black rounded-xl transition duration-150 flex items-center gap-1.5 ${
+                  activeTab === "owner_suite"
+                    ? "bg-amber-500 text-zinc-950 shadow-md ring-2 ring-amber-300 font-extrabold"
+                    : "bg-amber-100/80 text-amber-950 hover:bg-amber-200 border border-amber-300"
+                }`}
+                id="nav-tab-owner-suite"
+                title="Platform Creator & Owner Executive Suite (Revenue, AI Agents & Tasks)"
+              >
+                <Crown className="w-3.5 h-3.5 text-amber-700" />
+                <span>👑 Owner Suite</span>
+              </button>
             )}
             <button
               onClick={() => onChangeTab("monetize")}
@@ -223,6 +198,28 @@ export default function Navbar({
 
           {/* Right actions */}
           <div className="flex items-center gap-2 sm:gap-2.5">
+            {/* Share to Facebook Page Button */}
+            <a
+              href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+                typeof window !== "undefined" && window.location.origin
+                  ? window.location.origin
+                  : "https://hotspotworkshop.com"
+              )}&quote=${encodeURIComponent(
+                "Check out Hot Spot Workshop! Connect with verified local contractors and homeowners with 100% free bidding."
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Share Hot Spot Workshop to your Facebook page"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black bg-[#1877F2] hover:bg-[#166fe5] text-white shadow-2xs border border-blue-600 transition duration-150 active:scale-95 cursor-pointer shrink-0"
+              id="navbar-facebook-share-btn"
+            >
+              <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+              </svg>
+              <span className="hidden sm:inline">Share on Facebook</span>
+              <span className="sm:hidden inline">Share</span>
+            </a>
+
             {/* Area Jobs Board Pop-up Trigger Button */}
             {onOpenAreaJobsBoard && (
               <button
@@ -439,6 +436,25 @@ export default function Navbar({
           >
             🛠️ Dashboard
           </button>
+          <a
+            href={`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+              typeof window !== "undefined" && window.location.origin
+                ? window.location.origin
+                : "https://hotspotworkshop.com"
+            )}&quote=${encodeURIComponent(
+              "Check out Hot Spot Workshop! Connect with verified local contractors and homeowners with 100% free bidding."
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Share Hot Spot Workshop to your Facebook page"
+            className="px-2.5 py-1 text-[10px] font-extrabold rounded-lg transition bg-[#1877F2] text-white flex items-center gap-1 shadow-2xs cursor-pointer"
+            id="mobile-nav-facebook-btn"
+          >
+            <svg className="w-3 h-3 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z" />
+            </svg>
+            <span>Share</span>
+          </a>
           <button
             onClick={onOpenAppStoreModal}
             className="px-2.5 py-1 text-[10px] font-extrabold rounded-lg transition bg-zinc-950 text-white flex items-center gap-1"
@@ -475,34 +491,14 @@ export default function Navbar({
               <span>Sync {persistenceState.pendingCount > 0 ? `(${persistenceState.pendingCount})` : "Status"}</span>
             </button>
           )}
-          {(currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185") && (
-            <>
-              <button
-                onClick={() => onChangeTab("outreach")}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition ${
-                  activeTab === "outreach" ? "bg-amber-100 text-amber-900" : "text-zinc-600"
-                }`}
-              >
-                📣 Outreach
-              </button>
-              <button
-                onClick={() => onChangeTab("ai_agent")}
-                className={`px-2.5 py-1 text-[10px] font-bold rounded-lg transition flex items-center gap-1 ${
-                  activeTab === "ai_agent" ? "bg-red-600 text-white" : "bg-red-50 text-red-700 border border-red-200"
-                }`}
-              >
-                <span>🤖 AI Ad Agent</span>
-              </button>
-            </>
-          )}
-          {(currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185") && (
+          {(currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185" || currentUser?.email?.toLowerCase().includes("willernicholas")) && (
             <button
               onClick={() => onChangeTab("owner_suite")}
               className={`px-2.5 py-1 text-[10px] font-extrabold rounded-lg transition ${
-                activeTab === "owner_suite" ? "bg-amber-500 text-zinc-950 font-black" : "bg-amber-100 text-amber-950 border border-amber-300"
+                activeTab === "owner_suite" ? "bg-amber-500 text-zinc-950 font-black shadow-xs" : "bg-amber-100 text-amber-950 border border-amber-300"
               }`}
             >
-              👑 Owner Console
+              👑 Owner Suite
             </button>
           )}
         </div>

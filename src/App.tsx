@@ -6,6 +6,8 @@ import { INITIAL_PROJECTS, INITIAL_CONTRACTORS, INITIAL_CUSTOMERS, INITIAL_BIDS,
 import Navbar, { TabType } from "./components/Navbar";
 import ProjectCard from "./components/ProjectCard";
 import ContractorProfileCard from "./components/ContractorProfileCard";
+import ContractorCompareModal from "./components/ContractorCompareModal";
+import { computeContractorTradeSkills } from "./utils/tradeSkillMetrics";
 import ProjectForm from "./components/ProjectForm";
 import MaterialPartnerRebateHub from "./components/MaterialPartnerRebateHub";
 import AuthModal from "./components/AuthModal";
@@ -31,6 +33,7 @@ import AdvertiseWithUsModal from "./components/AdvertiseWithUsModal";
 import { persistenceCheck } from "./services/persistenceCheck";
 import { acquisitionSprintService } from "./services/acquisitionSprintService";
 import RealtimeSyncBar from "./components/RealtimeSyncBar";
+import DynamicPageSeo from "./components/DynamicPageSeo";
 import { realtimeSync } from "./services/realtimeSync";
 import LiveMarketplaceTicker from "./components/LiveMarketplaceTicker";
 import InstantRepairPricingWidget from "./components/InstantRepairPricingWidget";
@@ -54,12 +57,48 @@ import ReferralCreditModal from "./components/ReferralCreditModal";
 import { getFavoriteProjectIds, toggleFavoriteProject, FAVORITES_EVENT } from "./utils/favoritesStorage";
 import CityHubSearchBox from "./components/CityHubSearchBox";
 import KeywordSearchInput from "./components/KeywordSearchInput";
-import { MapPin, Search, Mail, HelpCircle, HardHat, Hammer, Sparkles, Plus, AlertCircle, RefreshCw, CheckCircle2, DollarSign, ArrowRight, ArrowUp, ShieldCheck, Star, MessageSquare, Compass, Crown, LayoutGrid, List, Calculator, Calendar as CalendarIcon, Apple, Smartphone, Download, Zap, Flame, Shield, TrendingUp, Clock, Phone, Heart } from "lucide-react";
+import PopulationRankedAiRecruiterModal from "./components/outreach/PopulationRankedAiRecruiterModal";
+import {
+  getMemoizedCitySpatialProjects,
+  getMemoizedCityDistance,
+  areProjectListsIdentical,
+  clearCityFilterMemoizationCache,
+} from "./utils/cityFilterMemoization";
+import { MapPin, Search, Mail, HelpCircle, HardHat, Hammer, Sparkles, Plus, AlertCircle, RefreshCw, CheckCircle2, DollarSign, ArrowRight, ArrowUp, ShieldCheck, Star, MessageSquare, Compass, Crown, LayoutGrid, List, Calculator, Calendar as CalendarIcon, Apple, Smartphone, Download, Zap, Flame, Shield, TrendingUp, Clock, Phone, Heart, Scale } from "lucide-react";
+import { onAuthStateChanged, signOut, type User as FirebaseUser } from "firebase/auth";
+import { auth } from "./firebase";
+import {
+  deleteProjectMilestoneFromFirestore,
+  fetchProjectPrivateContactFromFirestore,
+  fetchUserProfileFromFirestore,
+  isPlatformAdminUser,
+  isVerifiedFirebaseUser,
+  OWNER_ADMIN_EMAIL,
+  saveBidToFirestore,
+  saveContractorToFirestore,
+  saveProjectMilestoneToFirestore,
+  saveProjectToFirestore,
+  subscribeAuthorizedProjectBidsFirestore,
+  subscribeContractorsFirestore,
+  subscribeProjectMilestonesFirestore,
+  subscribeProjectsFirestore,
+  syncUserProfileToFirestore,
+  updateBidInFirestore,
+  updateContractorInFirestore,
+  updateProjectInFirestore,
+} from "./services/firestoreSync";
 
 const EMPTY_BIDS: Bid[] = [];
 
 export default function App() {
   // --- Persistent State Initialization ---
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [isFirebaseAuthReady, setIsFirebaseAuthReady] = useState(false);
+  const firestoreProjectIdsRef = useRef<Set<string>>(new Set());
+  const firestoreContractorIdsRef = useRef<Set<string>>(new Set());
+  const firestoreBidIdsRef = useRef<Set<string>>(new Set());
+  const fetchedPrivateContactIdsRef = useRef<Set<string>>(new Set());
+
   const [currentUser, setCurrentUser] = useState<any | null>(() => {
     try {
       const saved = localStorage.getItem("hsws_currentUser");
@@ -81,7 +120,25 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return Array.from(new Map(parsed.map((p: any) => [p.id, p])).values());
+          const hydrated = parsed.map((p: any) => ({
+            ...p,
+            id: p.id || `proj-${Math.random().toString(36).slice(2, 8)}`,
+            title: typeof p.title === "string" ? p.title : "Home Repair Project",
+            description: typeof p.description === "string" ? p.description : "",
+            city: p.city || "Austin",
+            state: p.state || "TX",
+            budget: typeof p.budget === "number" && !isNaN(p.budget) ? p.budget : (typeof p.estimatedBudget === "number" ? p.estimatedBudget : 1500),
+            images: Array.isArray(p.images) ? p.images : [],
+            status: p.status || "open",
+            type: p.type || "home",
+            agreedByCustomer: Boolean(p.agreedByCustomer),
+            agreedByContractor: Boolean(p.agreedByContractor),
+            serviceFeeCharge: typeof p.serviceFeeCharge === "number" ? p.serviceFeeCharge : 7.99,
+          }));
+          const projMap = new Map();
+          INITIAL_PROJECTS.forEach((p) => projMap.set(p.id, p));
+          hydrated.forEach((p: any) => projMap.set(p.id, p));
+          return Array.from(projMap.values());
         }
       }
       return INITIAL_PROJECTS;
@@ -131,6 +188,8 @@ export default function App() {
 
   // --- Filtering & Visual Controls ---
   const [activeTab, setActiveTab] = useState<TabType>("projects");
+  const [deepLinkedProjectId, setDeepLinkedProjectId] = useState<string | null>(null);
+  const [deepLinkedContractorId, setDeepLinkedContractorId] = useState<string | null>(null);
   const [seniorMode, setSeniorMode] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("hsws_seniorMode");
@@ -142,12 +201,30 @@ export default function App() {
   const [allCities, setAllCities] = useState<CityData[]>(() => {
     try {
       const saved = localStorage.getItem("hsws_allCities");
-      return saved ? JSON.parse(saved) : CITIES;
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        // Ensure all master cities from CITIES are included alongside any custom cities
+        const cityMap = new Map<string, CityData>();
+        CITIES.forEach((c) => cityMap.set(`${c.name.toLowerCase()}-${c.state.toLowerCase()}`, c));
+        if (Array.isArray(parsed)) {
+          parsed.forEach((c: CityData) => {
+            if (c && c.name && c.state) {
+              const key = `${c.name.toLowerCase()}-${c.state.toLowerCase()}`;
+              if (!cityMap.has(key)) {
+                cityMap.set(key, c);
+              }
+            }
+          });
+        }
+        return Array.from(cityMap.values());
+      }
+      return CITIES;
     } catch {
       return CITIES;
     }
   });
   const [currentCityName, setCurrentCityName] = useState("Austin");
+  const [currentCityState, setCurrentCityState] = useState("TX");
   const [radiusLimit, setRadiusLimit] = useState(70); // Miles slider
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState("");
@@ -160,6 +237,9 @@ export default function App() {
   }, [searchTerm]);
   const [selectedTradeFilter, setSelectedTradeFilter] = useState("");
   const [availableOnlyFilter, setAvailableOnlyFilter] = useState(false);
+  const [contractorSortBy, setContractorSortBy] = useState<"availability" | "skill_score" | "completed_jobs" | "highest_rated">("skill_score");
+  const [compareContractorIds, setCompareContractorIds] = useState<string[]>([]);
+  const [showCompareModal, setShowCompareModal] = useState(false);
   const [jobsLayoutMode, setJobsLayoutMode] = useState<"grid" | "list" | "table" | "calendar">("grid");
   const [quickFilterMode, setQuickFilterMode] = useState<string>("all");
   const [sortBy, setSortBy] = useState<string>("least_bids");
@@ -208,6 +288,16 @@ export default function App() {
     }, durationMs);
   }, []);
 
+  useEffect(() => {
+    const handleGlobalToast = (e: any) => {
+      if (e?.detail?.message) {
+        showToast(e.detail.message, e.detail.duration || 4000);
+      }
+    };
+    window.addEventListener("hsws_toast", handleGlobalToast);
+    return () => window.removeEventListener("hsws_toast", handleGlobalToast);
+  }, [showToast]);
+
   // Modals Controller
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [initialProjectFormData, setInitialProjectFormData] = useState<any>(null);
@@ -216,6 +306,10 @@ export default function App() {
   const [showEmailTracker, setShowEmailTracker] = useState(false);
   const [showMapsDirectory, setShowMapsDirectory] = useState(false);
   const [selectedMapProjectId, setSelectedMapProjectId] = useState<string | null>(null);
+  const [mapFilterProjectIds, setMapFilterProjectIds] = useState<string[] | null>(null);
+  const [mapFilterProjectLabel, setMapFilterProjectLabel] = useState<string | null>(null);
+  const [mapFilterContractorIds, setMapFilterContractorIds] = useState<string[] | null>(null);
+  const [mapFilterContractorLabel, setMapFilterContractorLabel] = useState<string | null>(null);
   const [showQuoteCalculatorModal, setShowQuoteCalculatorModal] = useState(false);
   const [showAppStoreModal, setShowAppStoreModal] = useState(false);
   const [showEmergencyDispatchModal, setShowEmergencyDispatchModal] = useState(false);
@@ -229,6 +323,7 @@ export default function App() {
   const [showReferralModal, setShowReferralModal] = useState(false);
   const [showSyncStatusModal, setShowSyncStatusModal] = useState(false);
   const [showAdvertiseModal, setShowAdvertiseModal] = useState(false);
+  const [showPopulationRecruiterModal, setShowPopulationRecruiterModal] = useState(false);
   const [customAds, setCustomAds] = useState<HomepageAd[]>(() => {
     try {
       const saved = SafeStorage.getItem("hsws_homepage_ads");
@@ -466,6 +561,189 @@ export default function App() {
     };
   }, []);
 
+  // --- Firebase Authentication State Listener ---
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      setIsFirebaseAuthReady(true);
+
+      if (fbUser) {
+        try {
+          let hydrated = await fetchUserProfileFromFirestore(fbUser.uid);
+          if (!hydrated) {
+            const email = fbUser.email || `${fbUser.uid}@hotspotworkshop.com`;
+            const isOwnerEmail = email.toLowerCase() === OWNER_ADMIN_EMAIL;
+            await syncUserProfileToFirestore(fbUser.uid, {
+              fullName: fbUser.displayName || email.split("@")[0] || "Hot Spot Member",
+              email,
+              role: isOwnerEmail ? "owner" : "customer",
+              city: "Austin",
+              state: "TX",
+              zipCode: "78701",
+            });
+            hydrated = await fetchUserProfileFromFirestore(fbUser.uid);
+          }
+
+          if (hydrated) {
+            setCurrentUser((prev: any) => {
+              const merged = {
+                ...(prev && prev.id === hydrated.id ? prev : {}),
+                ...hydrated,
+                avatarUrl: fbUser.photoURL || prev?.avatarUrl,
+              };
+              return merged;
+            });
+          }
+        } catch (err) {
+          console.error("[Firebase Auth] Profile sync notice:", err);
+        }
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // --- Authenticated-Only Firestore Real-Time Subscriptions ---
+  useEffect(() => {
+    if (!isFirebaseAuthReady || !firebaseUser) {
+      firestoreProjectIdsRef.current.clear();
+      firestoreContractorIdsRef.current.clear();
+      firestoreBidIdsRef.current.clear();
+      fetchedPrivateContactIdsRef.current.clear();
+      return;
+    }
+
+    const bidUnsubs = new Map<string, () => void>();
+    const milestoneUnsubs = new Map<string, () => void>();
+
+    const unsubProjects = subscribeProjectsFirestore((fsProjects) => {
+      const nextFsIds = new Set<string>(fsProjects.map((p) => p.id));
+      firestoreProjectIdsRef.current = nextFsIds;
+
+      setProjects((prev) => {
+        const mergedMap = new Map<string, Project>();
+        INITIAL_PROJECTS.forEach((p) => mergedMap.set(p.id, p));
+        prev.forEach((p) => mergedMap.set(p.id, p));
+        fsProjects.forEach((fp) => {
+          const existing = mergedMap.get(fp.id);
+          mergedMap.set(fp.id, {
+            ...(existing || {}),
+            ...fp,
+            milestones: existing?.milestones || fp.milestones,
+            customerLastName: existing?.customerLastName || fp.customerLastName,
+            customerPhone: existing?.customerPhone || fp.customerPhone,
+            customerAddress: existing?.customerAddress || fp.customerAddress,
+            customerEmail: existing?.customerEmail || fp.customerEmail,
+          });
+        });
+        return Array.from(mergedMap.values());
+      });
+
+      // Hydrate authorized private contact PII for owner, accepted contractor, or admin
+      fsProjects.forEach((fp) => {
+        const isAuthorizedForContact =
+          isPlatformAdminUser() ||
+          fp.customerId === firebaseUser.uid ||
+          fp.acceptedContractorId === firebaseUser.uid;
+
+        if (isAuthorizedForContact && !fetchedPrivateContactIdsRef.current.has(fp.id)) {
+          fetchedPrivateContactIdsRef.current.add(fp.id);
+          fetchProjectPrivateContactFromFirestore(fp.id)
+            .then((contact) => {
+              if (!contact) return;
+              setProjects((prev) =>
+                prev.map((p) =>
+                  p.id === fp.id
+                    ? {
+                        ...p,
+                        customerLastName: contact.customerLastName || p.customerLastName,
+                        customerPhone: contact.customerPhone || p.customerPhone,
+                        customerAddress: contact.customerAddress || p.customerAddress,
+                        address: contact.customerAddress || p.address,
+                        customerEmail: contact.customerEmail || p.customerEmail,
+                      }
+                    : p
+                )
+              );
+            })
+            .catch(() => {});
+        }
+
+        // Attach filtered per-project bid listener (authorized for owner or bidding contractor)
+        if (!bidUnsubs.has(fp.id) && firebaseUser.emailVerified) {
+          const isOwner = fp.customerId === firebaseUser.uid;
+          const unsubBids = subscribeAuthorizedProjectBidsFirestore(
+            fp.id,
+            firebaseUser.uid,
+            isOwner,
+            (projId, fsBids) => {
+              fsBids.forEach((b) => firestoreBidIdsRef.current.add(b.id));
+              setBids((prev) => {
+                const map = new Map<string, Bid>();
+                prev.forEach((b) => map.set(b.id, b));
+                fsBids.forEach((fb) => {
+                  const existing = map.get(fb.id);
+                  map.set(fb.id, { ...(existing || {}), ...fb });
+                });
+                return Array.from(map.values());
+              });
+            }
+          );
+          bidUnsubs.set(fp.id, unsubBids);
+        }
+
+        // Attach milestone subcollection listener for project owner or accepted contractor
+        const isAuthorizedForMilestones =
+          firebaseUser.emailVerified &&
+          (fp.customerId === firebaseUser.uid || fp.acceptedContractorId === firebaseUser.uid);
+        if (isAuthorizedForMilestones && !milestoneUnsubs.has(fp.id)) {
+          const isOwner = fp.customerId === firebaseUser.uid;
+          const unsubMs = subscribeProjectMilestonesFirestore(
+            fp.id,
+            firebaseUser.uid,
+            isOwner,
+            (projId, fsMilestones) => {
+              if (fsMilestones.length === 0) return;
+              setProjects((prev) =>
+                prev.map((p) =>
+                  p.id === projId ? { ...p, milestones: fsMilestones } : p
+                )
+              );
+            }
+          );
+          milestoneUnsubs.set(fp.id, unsubMs);
+        }
+      });
+    });
+
+    const unsubContractors = subscribeContractorsFirestore((fsContractors) => {
+      firestoreContractorIdsRef.current = new Set(fsContractors.map((c) => c.id));
+      setContractors((prev) => {
+        const mergedMap = new Map<string, ContractorUser>();
+        INITIAL_CONTRACTORS.forEach((c) => mergedMap.set(c.id, c));
+        prev.forEach((c) => mergedMap.set(c.id, c));
+        fsContractors.forEach((fc) => {
+          const existing = mergedMap.get(fc.id);
+          mergedMap.set(fc.id, {
+            ...(existing || {}),
+            ...fc,
+            reviews: existing?.reviews || fc.reviews || [],
+          });
+        });
+        return Array.from(mergedMap.values());
+      });
+    });
+
+    return () => {
+      unsubProjects();
+      unsubContractors();
+      bidUnsubs.forEach((fn) => fn());
+      milestoneUnsubs.forEach((fn) => fn());
+      milestoneUnsubs.clear();
+      bidUnsubs.clear();
+    };
+  }, [isFirebaseAuthReady, firebaseUser]);
+
   // Deep-Link & QR Code scan auto-focus handler & Universal URL parameter routing
   const hasHandledDeepLinkRef = useRef(false);
   useEffect(() => {
@@ -475,9 +753,11 @@ export default function App() {
       const tabParam = urlParams.get("tab") as TabType | null;
       const actionParam = urlParams.get("action");
       const projectIdFromUrl = urlParams.get("project");
+      const contractorIdFromUrl = urlParams.get("contractor");
       const installParam = urlParams.get("install");
       const hash = window.location.hash;
       const targetId = projectIdFromUrl || (hash && hash.startsWith("#project-card-") ? hash.replace("#project-card-", "") : null);
+      const targetContractorId = contractorIdFromUrl || (hash && hash.startsWith("#contractor-card-") ? hash.replace("#contractor-card-", "") : null);
 
       if (tabParam && ["projects", "contractors", "rebates", "my_dashboard", "stripe_hub", "outreach", "ai_agent", "owner_suite", "monetize", "spiral_game"].includes(tabParam)) {
         setActiveTab(tabParam);
@@ -493,6 +773,7 @@ export default function App() {
 
       if (targetId) {
         hasHandledDeepLinkRef.current = true;
+        setDeepLinkedProjectId(targetId);
         // Ensure projects tab and feed focus are selected
         setActiveTab("projects");
         setHomeFocusMode("feed");
@@ -522,11 +803,83 @@ export default function App() {
             }, 300);
           }
         }, 600);
+      } else if (targetContractorId) {
+        hasHandledDeepLinkRef.current = true;
+        setDeepLinkedContractorId(targetContractorId);
+        setActiveTab("contractors");
+        setSelectedTradeFilter("");
+        setSearchTerm("");
+        setAvailableOnlyFilter(false);
+
+        setTimeout(() => {
+          const el = document.getElementById(`contractor-card-${targetContractorId}`);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.classList.add("ring-4", "ring-amber-500", "ring-offset-2");
+            setTimeout(() => {
+              el.classList.remove("ring-4", "ring-amber-500", "ring-offset-2");
+            }, 3000);
+          }
+        }, 600);
       }
     } catch (e) {
       console.warn("Universal URL parameter auto-routing error", e);
     }
   }, []);
+
+  // Automatically keep server sitemap.xml synced with all live project listings & contractor profiles
+  const isInitialSitemapSyncRef = useRef(true);
+  useEffect(() => {
+    const delayMs = isInitialSitemapSyncRef.current ? 400 : 1200;
+    const timer = setTimeout(() => {
+      const reason = isInitialSitemapSyncRef.current
+        ? "Client Boot Marketplace Sync"
+        : "Auto-Sync on Project/Contractor Update";
+      isInitialSitemapSyncRef.current = false;
+
+      // Compact SEO-only payload (strips large base64 data URIs & heavy nested fields)
+      const compactProjects = projects.map((p) => ({
+        id: p.id,
+        title: p.title,
+        description: p.description ? p.description.slice(0, 180) : "",
+        city: p.city,
+        state: p.state,
+        budget: p.budget,
+        status: p.status,
+        isEmergency: Boolean(p.isEmergency),
+        isBoosted: Boolean(p.isBoosted),
+        createdAt: p.createdAt,
+        images: Array.isArray(p.images)
+          ? p.images.filter((img) => typeof img === "string" && img.startsWith("http")).slice(0, 1)
+          : [],
+      }));
+
+      const compactContractors = contractors.map((c) => ({
+        id: c.id,
+        fullName: c.fullName,
+        company: c.company,
+        city: c.city,
+        state: c.state,
+        trades: Array.isArray(c.trades) ? c.trades.slice(0, 5) : [],
+        availableNow: Boolean(c.availableNow),
+        verifiedProBadge: Boolean(c.verifiedProBadge),
+        createdAt: c.createdAt,
+        avatarUrl: typeof c.avatarUrl === "string" && c.avatarUrl.startsWith("http") ? c.avatarUrl : "",
+      }));
+
+      fetch("/api/seo/sitemap/regenerate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          projects: compactProjects,
+          contractors: compactContractors,
+          reason,
+        }),
+      }).catch(() => {});
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [projects, contractors]);
 
 
   // Web Audio chime generator (runs completely local & offline with shared context)
@@ -594,16 +947,40 @@ export default function App() {
     }
   };
 
-  // Find coordinate points for selected city filter
+  // Find coordinate points for selected city filter with state and ZIP support
   const activeCityData = useMemo(() => {
-    return allCities.find((c) => c.name.toLowerCase() === currentCityName.toLowerCase()) || allCities[0];
-  }, [allCities, currentCityName]);
+    // 1. Direct match with state (disambiguates cities with same name e.g. Quincy IL vs Quincy MA)
+    if (currentCityState) {
+      const matchWithState = allCities.find(
+        (c) =>
+          c.name.toLowerCase() === currentCityName.toLowerCase() &&
+          c.state.toLowerCase() === currentCityState.toLowerCase()
+      );
+      if (matchWithState) return matchWithState;
+    }
+
+    // 2. Direct ZIP code match (e.g. 62301, 62305, 78701)
+    const zipMatch = allCities.find(
+      (c) => c.zipCode === currentCityName || c.additionalZips?.includes(currentCityName)
+    );
+    if (zipMatch) return zipMatch;
+
+    // 3. Name match with Central Time / Illinois preference
+    const matches = allCities.filter((c) => c.name.toLowerCase() === currentCityName.toLowerCase());
+    if (matches.length > 0) {
+      const ctMatch = matches.find((c) => ["IL", "TX", "MO", "TN", "OK", "WI", "KS"].includes(c.state));
+      return ctMatch || matches[0];
+    }
+
+    return allCities[0];
+  }, [allCities, currentCityName, currentCityState]);
 
 
   // Helper: Reset application back to initial state
   const handleResetData = () => {
     if (confirm("Are you sure you want to reset all forum listings and users back to seed defaults?")) {
       localStorage.clear();
+      clearCityFilterMemoizationCache();
       setProjects(INITIAL_PROJECTS);
       setContractors(INITIAL_CONTRACTORS);
       setBids(INITIAL_BIDS);
@@ -640,8 +1017,16 @@ export default function App() {
       serviceFeeCharge,
     };
 
-    setProjects((prev) => [newProject, ...prev]);
+    setProjects((prev) => [newProject, ...prev.filter((p) => p.id !== newProject.id)]);
     realtimeSync.publishUpdate("projects", newProject, "upsert", `New Project: "${newProject.title}" in ${newProject.city}`);
+
+    if (auth.currentUser && isVerifiedFirebaseUser()) {
+      firestoreProjectIdsRef.current.add(newProject.id);
+      saveProjectToFirestore(auth.currentUser.uid, {
+        ...newProject,
+        customerId: auth.currentUser.uid,
+      }).catch((err) => console.error("[Firestore] saveProject failed:", err));
+    }
 
     // Queue update if offline
     if (!persistenceCheck.isOnline()) {
@@ -736,6 +1121,23 @@ export default function App() {
 
     setBids((prev) => [...prev, newBid]);
     realtimeSync.publishUpdate("bids", newBid, "upsert", `Bid of $${amount.toLocaleString()} placed on project`);
+
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreProjectIdsRef.current.has(projectId) &&
+      targetProject?.customerId
+    ) {
+      firestoreBidIdsRef.current.add(newBid.id);
+      saveBidToFirestore(projectId, targetProject.customerId, auth.currentUser.uid, newBid).catch((err) =>
+        console.error("[Firestore] saveBid failed:", err)
+      );
+      if (targetProject.status === "open") {
+        updateProjectInFirestore(projectId, { status: "bid_placed" }).catch((err) =>
+          console.error("[Firestore] updateProject status failed:", err)
+        );
+      }
+    }
     
     // Alert contractor of remaining free trial bids if not pro
     if (!isPro) {
@@ -849,6 +1251,24 @@ export default function App() {
     setProjects(updatedProjects);
     realtimeSync.publishUpdate("projects", updatedProjects, "batch", `Contractor ${selectedBid.contractorName} hired for project`);
 
+    if (auth.currentUser && isVerifiedFirebaseUser() && firestoreProjectIdsRef.current.has(projectId)) {
+      const proj = projects.find((p) => p.id === projectId);
+      if (proj && (proj.customerId === auth.currentUser.uid || isPlatformAdminUser())) {
+        updateProjectInFirestore(projectId, {
+          status: "accepted",
+          acceptedContractorUid: selectedBid.contractorId,
+          budget: selectedBid.amount,
+        }).catch((err) => console.error("[Firestore] acceptBid project update failed:", err));
+        bids
+          .filter((b) => b.projectId === projectId && firestoreBidIdsRef.current.has(b.id))
+          .forEach((b) => {
+            updateBidInFirestore(projectId, b.id, {
+              status: b.id === bidId ? "accepted" : "declined",
+            }).catch((err) => console.error("[Firestore] acceptBid bid update failed:", err));
+          });
+      }
+    }
+
     // Dynamic Email dispatch log for Contractor
     const targetProject = projects.find((p) => p.id === projectId);
     const contractorObj = contractors.find((c) => c.id === selectedBid.contractorId);
@@ -925,6 +1345,17 @@ export default function App() {
       })
     );
 
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreBidIdsRef.current.has(bidId)
+    ) {
+      updateBidInFirestore(targetBid.projectId, bidId, {
+        amount,
+        status: "counter_by_customer",
+      }).catch((err) => console.error("[Firestore] counterBid failed:", err));
+    }
+
     if (!persistenceCheck.isOnline()) {
       persistenceCheck.queueUpdate(
         "counter_bid",
@@ -978,7 +1409,6 @@ export default function App() {
       })
     );
 
-    // Update parent project
     setProjects((prev) =>
       prev.map((proj) =>
         proj.id === targetBid.projectId
@@ -991,6 +1421,17 @@ export default function App() {
           : proj
       )
     );
+
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreBidIdsRef.current.has(bidId) &&
+      targetBid.contractorId === auth.currentUser.uid
+    ) {
+      updateBidInFirestore(targetBid.projectId, bidId, { status: "accepted" }).catch((err) =>
+        console.error("[Firestore] contractorAcceptCounter failed:", err)
+      );
+    }
 
     // Find project owner to notify via email log
     const targetProject = projects.find((p) => p.id === targetBid.projectId);
@@ -1024,6 +1465,17 @@ export default function App() {
     setBids((prev) =>
       prev.map((b) => (b.id === bidId ? { ...b, status: "declined" as const } : b))
     );
+
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreBidIdsRef.current.has(bidId) &&
+      targetBid.contractorId === auth.currentUser.uid
+    ) {
+      updateBidInFirestore(targetBid.projectId, bidId, { status: "declined" }).catch((err) =>
+        console.error("[Firestore] contractorDeclineCounter failed:", err)
+      );
+    }
 
     const targetProject = projects.find((p) => p.id === targetBid.projectId);
     if (targetProject) {
@@ -1077,6 +1529,19 @@ export default function App() {
       })
     );
 
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreBidIdsRef.current.has(bidId) &&
+      targetBid.contractorId === auth.currentUser.uid
+    ) {
+      updateBidInFirestore(targetBid.projectId, bidId, {
+        amount,
+        message,
+        status: "counter_by_contractor",
+      }).catch((err) => console.error("[Firestore] contractorCounter failed:", err));
+    }
+
     const targetProject = projects.find((p) => p.id === targetBid.projectId);
     if (targetProject) {
       setEmailLogs((prev) => [
@@ -1098,6 +1563,24 @@ export default function App() {
   // --- Agree to Project Finalized ---
   // "not billed until job is accepted and both agree upon the project. Paid by the customer."
   const handleAgreeToProject = (projectId: string) => {
+    const existingProj = projects.find((p) => p.id === projectId);
+    if (
+      existingProj &&
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreProjectIdsRef.current.has(projectId)
+    ) {
+      if (auth.currentUser.uid === existingProj.customerId) {
+        updateProjectInFirestore(projectId, { agreedByCustomer: true }).catch((err) =>
+          console.error("[Firestore] agreedByCustomer update failed:", err)
+        );
+      } else if (auth.currentUser.uid === existingProj.acceptedContractorId) {
+        updateProjectInFirestore(projectId, { agreedByContractor: true }).catch((err) =>
+          console.error("[Firestore] agreedByContractor update failed:", err)
+        );
+      }
+    }
+
     setProjects((prev) =>
       prev.map((proj) => {
         if (proj.id === projectId) {
@@ -1183,6 +1666,20 @@ export default function App() {
       )
     );
 
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreProjectIdsRef.current.has(projectId) &&
+      targetProject &&
+      (targetProject.customerId === auth.currentUser.uid ||
+        targetProject.acceptedContractorId === auth.currentUser.uid ||
+        isPlatformAdminUser())
+    ) {
+      updateProjectInFirestore(projectId, { status: "completed" }).catch((err) =>
+        console.error("[Firestore] completeProject update failed:", err)
+      );
+    }
+
     if (targetProject) {
       // Record 3% automated platform escrow commission into monetization ledger
       const contractor = contractors.find(c => c.id === targetProject.acceptedContractorId);
@@ -1231,10 +1728,21 @@ export default function App() {
   };
 
   const handleUpdateMilestones = (projectId: string, updatedMilestones: ProjectMilestone[]) => {
+    const previousProject = projects.find((p) => p.id === projectId);
+    const previousIds = new Set((previousProject?.milestones || []).map((m) => m.id));
+    const nextIds = new Set(updatedMilestones.map((m) => m.id));
+    const allReleased = updatedMilestones.length > 0 && updatedMilestones.every((m) => m.status === "approved_released");
+    const nextProject: Project | undefined = previousProject
+      ? {
+          ...previousProject,
+          milestones: updatedMilestones,
+          status: allReleased ? ("completed" as const) : previousProject.status,
+        }
+      : undefined;
+
     setProjects((prev) => {
       const next = prev.map((proj) => {
         if (proj.id === projectId) {
-          const allReleased = updatedMilestones.every((m) => m.status === "approved_released");
           return {
             ...proj,
             milestones: updatedMilestones,
@@ -1248,6 +1756,30 @@ export default function App() {
       } catch {}
       return next;
     });
+
+    if (nextProject) {
+      realtimeSync
+        .publishUpdate("projects", nextProject, "upsert", `Updated milestones on ${nextProject.title}`)
+        .catch(() => {});
+    }
+
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      previousProject &&
+      firestoreProjectIdsRef.current.has(projectId)
+    ) {
+      const ownerUid = previousProject.customerId;
+      const contractorUid = previousProject.acceptedContractorId;
+      updatedMilestones.forEach((ms, idx) => {
+        saveProjectMilestoneToFirestore(projectId, ownerUid, ms, contractorUid, idx).catch(() => {});
+      });
+      previousIds.forEach((oldId) => {
+        if (!nextIds.has(oldId)) {
+          deleteProjectMilestoneFromFirestore(projectId, oldId).catch(() => {});
+        }
+      });
+    }
   };
 
   const handleUpdateProjectCompletionDate = (
@@ -1302,6 +1834,9 @@ export default function App() {
 
   // --- Toggle Contractor Availability Status ---
   const handleToggleContractorAvailability = (contractorId: string) => {
+    const existing = contractors.find((c) => c.id === contractorId);
+    const nextAvailable = !(existing?.availableNow);
+
     setContractors((prev) =>
       prev.map((c) =>
         c.id === contractorId ? { ...c, availableNow: !c.availableNow } : c
@@ -1313,6 +1848,17 @@ export default function App() {
       }
       return prev;
     });
+
+    if (
+      auth.currentUser &&
+      isVerifiedFirebaseUser() &&
+      firestoreContractorIdsRef.current.has(contractorId) &&
+      (contractorId === auth.currentUser.uid || isPlatformAdminUser())
+    ) {
+      updateContractorInFirestore(contractorId, { availableNow: nextAvailable }).catch((err) =>
+        console.error("[Firestore] toggle availability failed:", err)
+      );
+    }
   };
 
   // --- Update Contractor Portfolio & Before/After Showcase ---
@@ -1482,17 +2028,21 @@ export default function App() {
     return map;
   }, [bids]);
 
-  // Distance cache to avoid recalculating trigonometry across all projects repeatedly
-  const projectDistanceMap = useMemo(() => {
-    const map = new Map<string, number>();
-    const defaultCity = allCities[0] || { lat: 30.2672, lng: -97.7431 };
-    for (const project of projects) {
-      const pCity = cityMap.get(project.city.toLowerCase()) || defaultCity;
-      const dist = getDistance(activeCityData.lat, activeCityData.lng, pCity.lat, pCity.lng);
-      map.set(project.id, dist);
-    }
-    return map;
-  }, [projects, cityMap, activeCityData, allCities]);
+  // Dedicated Memoization Layer for City-Based Project Filtering & Distance Calculations
+  // Prevents heavy trigonometric recalculations and array reallocation churn during scrolling
+  const { spatialProjects, projectDistanceMap } = useMemo(() => {
+    const defaultCity: CityData = allCities[0] || { name: "Austin", state: "TX", zipCode: "78701", lat: 30.2672, lng: -97.7431, population: 978908 };
+    return getMemoizedCitySpatialProjects(
+      projects,
+      activeCityData,
+      radiusLimit,
+      cityMap,
+      defaultCity
+    );
+  }, [projects, activeCityData, radiusLimit, cityMap, allCities]);
+
+  // Stable reference cache for filtered projects to guarantee 60+ FPS scrolling
+  const prevFilteredProjectsRef = useRef<Project[]>([]);
 
   // --- Filter Logic calculations ---
   // The forum can be seen by any user who is in the city and 70 mile radius.
@@ -1500,21 +2050,33 @@ export default function App() {
     const searchLower = debouncedSearchTerm.trim().toLowerCase();
     const tradeLower = selectedTradeFilter.toLowerCase();
 
-    const filtered = projects.filter((project) => {
-      // 1. Distance check from cached map
-      const distanceMiles = projectDistanceMap.get(project.id) ?? 999;
-      if (distanceMiles > radiusLimit) return false;
+    // Deduplicate spatial projects by unique project ID to guarantee unique React keys across renders
+    const sourcePool =
+      mapFilterProjectIds && mapFilterProjectIds.length > 0 ? projects : spatialProjects;
 
-      // 2. Search query matches title/description/city
+    const uniqueSpatialProjects = Array.from(
+      new Map<string, Project>(sourcePool.map((p) => [p.id, p])).values()
+    );
+
+    // Iterate over pre-filtered spatial projects (or full pool when filtered by map marker)
+    const filtered = uniqueSpatialProjects.filter((project) => {
+      // 0. Map Marker Selection Filter
+      if (mapFilterProjectIds && mapFilterProjectIds.length > 0) {
+        if (!mapFilterProjectIds.includes(project.id)) return false;
+      }
+
+      // 1. Search query matches title/description/city/zip/state
       if (searchLower) {
         const matchesSearch =
           project.title.toLowerCase().includes(searchLower) ||
           project.description.toLowerCase().includes(searchLower) ||
-          project.city.toLowerCase().includes(searchLower);
+          project.city.toLowerCase().includes(searchLower) ||
+          (project.zipCode && project.zipCode.toLowerCase().includes(searchLower)) ||
+          (project.state && project.state.toLowerCase() === searchLower);
         if (!matchesSearch) return false;
       }
 
-      // 3. Trade Category Filter
+      // 2. Trade Category Filter
       if (tradeLower) {
         const matchesTrade =
           project.title.toLowerCase().includes(tradeLower) ||
@@ -1522,7 +2084,7 @@ export default function App() {
         if (!matchesTrade) return false;
       }
 
-      // 4. Quick Filter Modes for ultra-fast browsing & engagement
+      // 3. Quick Filter Modes for ultra-fast browsing & engagement
       const projectBids = bidsByProjectId.get(project.id) || EMPTY_BIDS;
       if (quickFilterMode === "zero_bids") {
         return projectBids.length === 0 && (project.status === "open" || project.status === "bid_placed");
@@ -1542,7 +2104,7 @@ export default function App() {
     });
 
     // Sort order
-    return filtered.sort((a, b) => {
+    const sorted = filtered.sort((a, b) => {
       if (sortBy === "least_bids") {
         const aBids = (bidsByProjectId.get(a.id) || EMPTY_BIDS).length;
         const bBids = (bidsByProjectId.get(b.id) || EMPTY_BIDS).length;
@@ -1562,7 +2124,16 @@ export default function App() {
       }
       return 0;
     });
-  }, [projects, bidsByProjectId, projectDistanceMap, radiusLimit, debouncedSearchTerm, selectedTradeFilter, quickFilterMode, sortBy, favoriteProjectIds]);
+
+    // Memoization layer stability guard:
+    // If the resulting sorted projects match the previous render, preserve array reference
+    // so React doesn't reconcile or re-evaluate ProjectCards during scrolling.
+    if (areProjectListsIdentical(prevFilteredProjectsRef.current, sorted)) {
+      return prevFilteredProjectsRef.current;
+    }
+    prevFilteredProjectsRef.current = sorted;
+    return sorted;
+  }, [projects, spatialProjects, mapFilterProjectIds, bidsByProjectId, projectDistanceMap, debouncedSearchTerm, selectedTradeFilter, quickFilterMode, sortBy, favoriteProjectIds]);
 
   // Filter Contractors
   const filteredContractors = useMemo(() => {
@@ -1572,20 +2143,63 @@ export default function App() {
     );
     return uniqueContractors
       .filter((con) => {
-        const matchesSearch = !searchLower || con.fullName.toLowerCase().includes(searchLower);
+        if (mapFilterContractorIds && mapFilterContractorIds.length > 0) {
+          if (!mapFilterContractorIds.includes(con.id)) return false;
+        }
+        const matchesSearch = !searchLower || con.fullName.toLowerCase().includes(searchLower) || (con.company && con.company.toLowerCase().includes(searchLower));
         const matchesTrade = selectedTradeFilter === "" || con.trades.includes(selectedTradeFilter);
         const matchesAvailable = !availableOnlyFilter || con.availableNow;
         return matchesSearch && matchesTrade && matchesAvailable;
       })
       .sort((a, b) => {
+        if (contractorSortBy === "skill_score") {
+          const diff = computeContractorTradeSkills(b).overallScore - computeContractorTradeSkills(a).overallScore;
+          if (diff !== 0) return diff;
+        } else if (contractorSortBy === "completed_jobs") {
+          const diff = computeContractorTradeSkills(b).completedProjects - computeContractorTradeSkills(a).completedProjects;
+          if (diff !== 0) return diff;
+        } else if (contractorSortBy === "highest_rated") {
+          const aRate = computeContractorTradeSkills(a).averageRating ?? 0;
+          const bRate = computeContractorTradeSkills(b).averageRating ?? 0;
+          if (bRate !== aRate) return bRate - aRate;
+        }
         const aVal = a.availableNow ? 1 : 0;
         const bVal = b.availableNow ? 1 : 0;
         return bVal - aVal;
       });
-  }, [contractors, debouncedSearchTerm, selectedTradeFilter, availableOnlyFilter]);
+  }, [contractors, mapFilterContractorIds, debouncedSearchTerm, selectedTradeFilter, availableOnlyFilter, contractorSortBy]);
+
+  const handleToggleCompareContractor = useCallback((contractorId: string) => {
+    setCompareContractorIds((prev) => {
+      if (prev.includes(contractorId)) {
+        return prev.filter((id) => id !== contractorId);
+      }
+      if (prev.length >= 3) {
+        return prev;
+      }
+      return [...prev, contractorId];
+    });
+  }, []);
+
+  const comparedContractors = useMemo(
+    () =>
+      compareContractorIds
+        .map((id) => contractors.find((c) => c.id === id))
+        .filter((c): c is ContractorUser => Boolean(c)),
+    [compareContractorIds, contractors]
+  );
 
   return (
     <div className={`min-h-screen bg-zinc-50 flex flex-col font-sans ${seniorMode ? "senior-mode" : ""}`} id="applet-main-container">
+      {/* Dynamic OpenGraph & Local SEO Structured Data Controller */}
+      <DynamicPageSeo
+        activeTab={activeTab}
+        cityName={currentCityName}
+        cityState={currentCityState}
+        selectedTradeFilter={selectedTradeFilter}
+        activeProject={deepLinkedProjectId ? projects.find((p) => p.id === deepLinkedProjectId) || null : null}
+        activeContractor={deepLinkedContractorId ? contractors.find((c) => c.id === deepLinkedContractorId) || null : null}
+      />
       
       {/* Real-Time Live Synchronizer Bar */}
       <RealtimeSyncBar
@@ -1604,8 +2218,9 @@ export default function App() {
         currentUser={currentUser}
         onTriggerLogin={() => setShowAuthModal(true)}
         onLogout={() => {
+          signOut(auth).catch(() => {});
           setCurrentUser(null);
-          alert("Logged out successfully.");
+          showToast("Signed out successfully.");
         }}
         activeTab={activeTab}
         onChangeTab={(tab) => {
@@ -1700,8 +2315,8 @@ export default function App() {
         }}
       />
 
-      {/* Quick Interactive Role Switcher for seamless sandbox trials - RESTRICTED TO OWNER DASHBOARD TAB ONLY */}
-      {activeTab === "owner_suite" && (
+      {/* Quick Interactive Role Switcher - RESTRICTED TO PLATFORM FOUNDER NICHOLAS WILLER ONLY */}
+      {activeTab === "owner_suite" && (currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185" || currentUser?.email?.toLowerCase().includes("willernicholas")) && (
         <div className="bg-[#0c2340] border-b border-blue-900 py-2.5 px-4 text-xs font-semibold text-white flex flex-wrap gap-x-4 gap-y-2 items-center justify-between shadow-md">
           <span className="flex items-center gap-1.5 shrink-0 text-white font-bold">
             <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
@@ -1833,11 +2448,16 @@ export default function App() {
             {/* Base Viewer City Location Selector with Instant 0-Lag Search & Autocomplete */}
             <CityHubSearchBox
               currentCityName={currentCityName}
+              currentCityState={currentCityState}
               allCities={allCities}
-              onSelectCity={(cityName) => setCurrentCityName(cityName)}
+              onSelectCity={(cityName, state) => {
+                setCurrentCityName(cityName);
+                if (state) setCurrentCityState(state);
+              }}
               onAddCustomCity={(newCity) => {
                 setAllCities((prev) => [...prev, newCity]);
                 setCurrentCityName(newCity.name);
+                if (newCity.state) setCurrentCityState(newCity.state);
               }}
               onNotify={(msg) => showToast(msg)}
             />
@@ -2372,6 +2992,31 @@ export default function App() {
                     favoritesCount={favoriteProjectIds.length}
                   />
 
+                  {mapFilterProjectIds && mapFilterProjectIds.length > 0 && (
+                    <div
+                      className="bg-amber-50 border border-amber-300 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs animate-in fade-in duration-150"
+                      id="active-map-project-filter-banner"
+                    >
+                      <div className="flex items-center gap-2 text-xs text-amber-950 font-bold">
+                        <MapPin className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>
+                          Filtered by Map Marker:{" "}
+                          <strong className="font-black">{mapFilterProjectLabel || `${mapFilterProjectIds.length} Selected Project(s)`}</strong>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMapFilterProjectIds(null);
+                          setMapFilterProjectLabel(null);
+                        }}
+                        className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-black rounded-xl transition cursor-pointer"
+                      >
+                        Clear Map Filter (Show All)
+                      </button>
+                    </div>
+                  )}
+
                   {/* View Router (Calendar / Table / Grid / Empty) */}
                   {jobsLayoutMode === "calendar" ? (
                     <ProjectCalendarView
@@ -2571,6 +3216,21 @@ export default function App() {
                     </select>
                   </div>
 
+                  <div className="flex gap-2 items-center">
+                    <span className="text-xs text-zinc-500 font-semibold shrink-0">Sort by:</span>
+                    <select
+                      value={contractorSortBy}
+                      onChange={(e) => setContractorSortBy(e.target.value as typeof contractorSortBy)}
+                      className="bg-white border border-zinc-200 text-xs px-2.5 py-1.5 rounded-lg font-semibold focus:outline-hidden"
+                      id="contractor-sort-select"
+                    >
+                      <option value="skill_score">Highest Trade Skill</option>
+                      <option value="completed_jobs">Most Completed Jobs</option>
+                      <option value="highest_rated">Highest Rated</option>
+                      <option value="availability">Available Now First</option>
+                    </select>
+                  </div>
+
                   {/* Available Now Filter Toggle */}
                   <label className="inline-flex items-center gap-1.5 cursor-pointer bg-white px-2.5 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 select-none shrink-0" id="filter-available-now-wrapper">
                     <input
@@ -2579,16 +3239,49 @@ export default function App() {
                       onChange={(e) => setAvailableOnlyFilter(e.target.checked)}
                       className="w-3.5 h-3.5 rounded text-emerald-600 focus:ring-emerald-550 border-zinc-300 accent-emerald-600 cursor-pointer"
                     />
-                    <span className="text-xs text-zinc-700 font-bold flex items-center gap-1">
-                      <span className="relative flex h-1.5 w-1.5">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                        <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
-                      </span>
+                    <span className="text-xs text-zinc-700 font-bold">
                       Only Available Now
                     </span>
                   </label>
+
+                  {compareContractorIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCompareModal(true)}
+                      className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+                      id="open-contractor-compare-toolbar-btn"
+                    >
+                      <Scale className="w-3.5 h-3.5" />
+                      <span>Compare ({compareContractorIds.length}/3)</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {mapFilterContractorIds && mapFilterContractorIds.length > 0 && (
+                <div
+                  className="bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs animate-in fade-in duration-150"
+                  id="active-map-contractor-filter-banner"
+                >
+                  <div className="flex items-center gap-2 text-xs text-rose-950 font-bold">
+                    <MapPin className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>
+                      Filtered by Map Marker:{" "}
+                      <strong className="font-black">{mapFilterContractorLabel || `${mapFilterContractorIds.length} Selected Contractor(s)`}</strong>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMapFilterContractorIds(null);
+                      setMapFilterContractorLabel(null);
+                    }}
+                    className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white text-[11px] font-black rounded-xl transition cursor-pointer"
+                  >
+                    Clear Map Filter (Show All)
+                  </button>
+                </div>
+              )}
 
               {filteredContractors.length === 0 ? (
                 <p className="text-xs text-zinc-400 italic text-center">No contractors match the current select specialty filters.</p>
@@ -2603,8 +3296,43 @@ export default function App() {
                       onToggleAvailability={handleToggleContractorAvailability}
                       onStartChat={handleStartChat}
                       onUpdatePortfolio={handleUpdateContractorPortfolio}
+                      isSelectedForCompare={compareContractorIds.includes(con.id)}
+                      onToggleCompare={handleToggleCompareContractor}
+                      compareDisabled={compareContractorIds.length >= 3}
                     />
                   ))}
+                </div>
+              )}
+
+              {comparedContractors.length > 0 && (
+                <div
+                  className="sticky bottom-16 md:bottom-4 z-30 mx-auto max-w-2xl bg-zinc-900 text-white rounded-2xl px-4 py-3 shadow-xl border border-zinc-800 flex items-center justify-between gap-4"
+                  id="contractor-compare-bar"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold tabular-nums">
+                      {comparedContractors.length} of 3 pros selected to compare
+                    </p>
+                    <p className="text-[11px] text-zinc-400 truncate">
+                      {comparedContractors.map((c) => c.fullName).join(" · ")}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setCompareContractorIds([])}
+                      className="px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white rounded-xl transition cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCompareModal(true)}
+                      className="px-4 py-1.5 bg-amber-500 hover:bg-amber-400 text-zinc-950 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                    >
+                      Compare Side by Side
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -2930,7 +3658,7 @@ export default function App() {
           {activeTab === "stripe_hub" && (
             <StripeHub
               currentUser={currentUser}
-              onAlert={(msg) => alert(msg)}
+              onAlert={(msg) => showToast(msg)}
               projects={projects}
               bids={bids}
               onAddEmailLog={(email, name, subject, body) => {
@@ -2952,7 +3680,7 @@ export default function App() {
           {activeTab === "outreach" && (currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185" || currentUser?.email?.toLowerCase().includes("willernicholas")) && (
             <OutreachCampaignsHub
               currentUser={currentUser}
-              onAlert={(msg) => alert(msg)}
+              onAlert={(msg) => showToast(msg)}
               seniorMode={seniorMode}
               setSeniorMode={setSeniorMode}
               onNavigateToAiAgent={() => setActiveTab("ai_agent")}
@@ -2993,6 +3721,21 @@ export default function App() {
               customersList={INITIAL_CUSTOMERS}
               seniorMode={seniorMode}
               setSeniorMode={setSeniorMode}
+              onOpenPopulationRecruiter={() => setShowPopulationRecruiterModal(true)}
+              onOpenStripeHub={() => setActiveTab("stripe_hub")}
+              onOpenMonetizeHub={() => setActiveTab("monetize")}
+              onOpenAuthModal={() => setShowAuthModal(true)}
+              onOpenEmailLogs={() => setShowEmailTracker(true)}
+              onOpenAppStoreModal={() => setShowAppStoreModal(true)}
+              onOpenProjectsFeed={() => setActiveTab("projects")}
+              onInjectContractor={(con) => {
+                setContractors((prev) => [con, ...prev.filter((c) => c.id !== con.id)]);
+                showToast(`⚡ Recruited ${con.company || con.fullName} in ${con.city}!`);
+              }}
+              onInjectProject={(proj) => {
+                setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+                showToast(`🛠️ Discovered $${(proj.budget || 0).toLocaleString()} Homeowner Repair in ${proj.city}!`);
+              }}
               onTriggerEmailLog={(log) => {
                 setEmailLogs((prev) => [
                   {
@@ -3014,6 +3757,14 @@ export default function App() {
                 setProjects((prev) =>
                   prev.map((p) => (p.id === projectId ? { ...p, status: newStatus } : p))
                 );
+                if (
+                  auth.currentUser &&
+                  isVerifiedFirebaseUser() &&
+                  firestoreProjectIdsRef.current.has(projectId) &&
+                  isPlatformAdminUser()
+                ) {
+                  updateProjectInFirestore(projectId, { status: newStatus }).catch(() => {});
+                }
               }}
             />
           )}
@@ -3113,10 +3864,33 @@ export default function App() {
             >
               AI Price Estimator
             </button>
+
+            <a
+              href="/sitemap.xml"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-xs font-medium px-3 py-2 rounded-2xl transition"
+              title="View live search engine sitemap"
+            >
+              Sitemap.xml
+            </a>
+
+            <a
+              href="/robots.txt"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-zinc-900 hover:bg-zinc-850 border border-zinc-700 text-zinc-400 hover:text-zinc-200 text-xs font-medium px-3 py-2 rounded-2xl transition"
+              title="View search engine robots directives"
+            >
+              Robots.txt
+            </a>
           </div>
 
-          <div className="text-center md:text-right text-xs text-zinc-500">
+          <div className="text-center md:text-right text-xs text-zinc-500 space-y-1">
             <p>&copy; 2026 Hot Spot Workshop Inc. All rights reserved.</p>
+            <p className="text-[11px] text-zinc-400">
+              🔍 Searchable as <strong>Hot Spot Workshop</strong> &bull; <strong>Hot Spot Work Shop</strong> &bull; <strong>HotSpot</strong>
+            </p>
             <p className="text-[11px] text-zinc-500">⚡ 1-Click Universal Web App &bull; All iOS & Android Devices &bull; Escrow Protection</p>
           </div>
         </div>
@@ -3211,9 +3985,13 @@ export default function App() {
                 realtimeSync.publishUpdate("contractors", configuredUser, "upsert", `New Pro Contractor Registered: ${configuredUser.fullName} (${configuredUser.city}, ${configuredUser.state})`);
                 return next;
               });
+              if (auth.currentUser && isVerifiedFirebaseUser()) {
+                firestoreContractorIdsRef.current.add(configuredUser.id);
+                saveContractorToFirestore(auth.currentUser.uid, configuredUser).catch(() => {});
+              }
             }
             setShowAuthModal(false);
-            alert(`Succeeded! Logged in as ${configuredUser.fullName}`);
+            showToast(`Signed in as ${configuredUser.fullName}`);
           }}
         />
       )}
@@ -3231,6 +4009,19 @@ export default function App() {
         />
       )}
 
+      {showCompareModal && (
+        <ContractorCompareModal
+          contractors={comparedContractors}
+          onRemove={(id) => setCompareContractorIds((prev) => prev.filter((item) => item !== id))}
+          onClear={() => {
+            setCompareContractorIds([]);
+            setShowCompareModal(false);
+          }}
+          onClose={() => setShowCompareModal(false)}
+          onStartChat={handleStartChat}
+        />
+      )}
+
       {showMapsDirectory && (
         <GoogleMapsDirectory
           projects={projects}
@@ -3238,14 +4029,24 @@ export default function App() {
           contractors={contractors}
           currentCityName={currentCityName}
           allCities={allCities}
+          initialSelectedProjectId={selectedMapProjectId}
           onClose={() => {
             setShowMapsDirectory(false);
             setSelectedMapProjectId(null);
           }}
           onSelectProject={(projectId) => {
-            // Auto switch tab to projects to see the board
+            const matched = projects.find((p) => p.id === projectId);
+            // Filter marketplace feed to this exact project and switch to feed view
+            setMapFilterProjectIds([projectId]);
+            setMapFilterProjectLabel(matched?.title || projectId);
+            setMapFilterContractorIds(null);
+            setMapFilterContractorLabel(null);
+            setQuickFilterMode("all");
+            setSelectedTradeFilter("");
+            setSearchTerm("");
             setActiveTab("projects");
-            
+            setHomeFocusMode("feed");
+
             // Scroll to the project card on the homepage
             setTimeout(() => {
               const element = document.getElementById(`project-card-${projectId}`);
@@ -3257,6 +4058,40 @@ export default function App() {
                 }, 3000);
               }
             }, 350);
+          }}
+          onSelectProjectCluster={(projectIds, label) => {
+            setMapFilterProjectIds(projectIds);
+            setMapFilterProjectLabel(label);
+            setMapFilterContractorIds(null);
+            setMapFilterContractorLabel(null);
+            setQuickFilterMode("all");
+            setSelectedTradeFilter("");
+            setSearchTerm("");
+            setActiveTab("projects");
+            setHomeFocusMode("feed");
+          }}
+          onSelectContractor={(contractorIds, label) => {
+            setMapFilterContractorIds(contractorIds);
+            setMapFilterContractorLabel(label);
+            setMapFilterProjectIds(null);
+            setMapFilterProjectLabel(null);
+            setSelectedTradeFilter("");
+            setSearchTerm("");
+            setAvailableOnlyFilter(false);
+            setActiveTab("contractors");
+
+            if (contractorIds.length === 1) {
+              setTimeout(() => {
+                const element = document.getElementById(`contractor-card-${contractorIds[0]}`);
+                if (element) {
+                  element.scrollIntoView({ behavior: "smooth", block: "center" });
+                  element.classList.add("ring-4", "ring-rose-500", "transition-all", "duration-1000");
+                  setTimeout(() => {
+                    element.classList.remove("ring-4", "ring-rose-500");
+                  }, 3000);
+                }
+              }, 350);
+            }
           }}
         />
       )}
@@ -3327,7 +4162,7 @@ export default function App() {
       <AppStoreDownloadModal
         isOpen={showAppStoreModal}
         onClose={() => setShowAppStoreModal(false)}
-        onAlert={(msg) => alert(msg)}
+        onAlert={(msg) => showToast(msg)}
       />
 
       {/* 24/7 Rapid Emergency Dispatch Modal */}
@@ -3336,8 +4171,15 @@ export default function App() {
           onClose={() => setShowEmergencyDispatchModal(false)}
           currentUser={currentUser}
           onDispatchSuccess={(emergencyProject) => {
-            setProjects((prev) => [emergencyProject, ...prev]);
+            setProjects((prev) => [emergencyProject, ...prev.filter((p) => p.id !== emergencyProject.id)]);
             realtimeSync.publishUpdate("projects", emergencyProject, "upsert", `🚨 Emergency Dispatch Broadcast: ${emergencyProject.title}`);
+            if (auth.currentUser && isVerifiedFirebaseUser()) {
+              firestoreProjectIdsRef.current.add(emergencyProject.id);
+              saveProjectToFirestore(auth.currentUser.uid, {
+                ...emergencyProject,
+                customerId: auth.currentUser.uid,
+              }).catch(() => {});
+            }
             setActiveTab("projects");
             setQuickFilterMode("urgent");
           }}
@@ -3532,6 +4374,27 @@ export default function App() {
         onClose={() => setShowAdvertiseModal(false)}
         onAdPurchased={handleAdPurchased}
       />
+
+      {/* Autonomous Population-Ranked AI Recruiter & Demand Finder Modal (Strictly Restricted to Owner Suite) */}
+      {(currentUser?.role === "owner" || currentUser?.isPlatformOwner || currentUser?.username === "nwiller9185" || currentUser?.email?.toLowerCase().includes("willernicholas")) && (
+        <PopulationRankedAiRecruiterModal
+          isOpen={showPopulationRecruiterModal}
+          onClose={() => setShowPopulationRecruiterModal(false)}
+          onInjectContractor={(con) => {
+            setContractors((prev) => [con, ...prev.filter((c) => c.id !== con.id)]);
+            showToast(`⚡ Recruited ${con.company || con.fullName} in ${con.city}!`);
+          }}
+          onInjectProject={(proj) => {
+            setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
+            showToast(`🛠️ Discovered $${(proj.budget || 0).toLocaleString()} Homeowner Repair in ${proj.city}!`);
+          }}
+          onSelectCity={(cityName) => {
+            setCurrentCityName(cityName);
+            setSelectedMapProjectId(null);
+            showToast(`📍 Switched active market to ${cityName}!`);
+          }}
+        />
+      )}
 
       {/* Offline Persistence Check and Automatic Sync Toaster */}
       <PersistenceCheckToast onOpenSyncStatusModal={() => setShowSyncStatusModal(true)} />

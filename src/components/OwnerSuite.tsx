@@ -5,6 +5,10 @@ import AutonomousAdInstallerAgent from "./AutonomousAdInstallerAgent";
 import OwnerPaidAdsAiAgent from "./owner/OwnerPaidAdsAiAgent";
 import ProjectAnalytics from "./owner/ProjectAnalytics";
 import LeadPriorityEngine from "./owner/LeadPriorityEngine";
+import OwnerRecruiterConsole from "./owner/OwnerRecruiterConsole";
+import GoogleSearchIndexingConsole from "./owner/GoogleSearchIndexingConsole";
+import SearchDominanceAiAgent from "./owner/SearchDominanceAiAgent";
+import OwnerCommandAiAgent from "./owner/OwnerCommandAiAgent";
 import { monetizationService } from "../services/monetizationService";
 import {
   ShieldCheck,
@@ -40,7 +44,11 @@ import {
   LineChart as LineChartIcon,
   Flame,
   Target,
-  Sparkles
+  Sparkles,
+  ShieldAlert,
+  Search,
+  Globe,
+  Trophy
 } from "lucide-react";
 
 interface OwnerSuiteProps {
@@ -53,6 +61,15 @@ interface OwnerSuiteProps {
   onUpdateProjectStatus?: (projectId: string, newStatus: Project["status"]) => void;
   seniorMode?: boolean;
   setSeniorMode?: (mode: boolean) => void;
+  onOpenPopulationRecruiter?: () => void;
+  onInjectContractor?: (contractor: any) => void;
+  onInjectProject?: (project: any) => void;
+  onOpenStripeHub?: () => void;
+  onOpenMonetizeHub?: () => void;
+  onOpenAuthModal?: () => void;
+  onOpenEmailLogs?: () => void;
+  onOpenAppStoreModal?: () => void;
+  onOpenProjectsFeed?: () => void;
 }
 
 export default function OwnerSuite({
@@ -65,9 +82,18 @@ export default function OwnerSuite({
   onUpdateProjectStatus,
   seniorMode = false,
   setSeniorMode,
+  onOpenPopulationRecruiter,
+  onInjectContractor,
+  onInjectProject,
+  onOpenStripeHub,
+  onOpenMonetizeHub,
+  onOpenAuthModal,
+  onOpenEmailLogs,
+  onOpenAppStoreModal,
+  onOpenProjectsFeed,
 }: OwnerSuiteProps) {
-  // Owner Sub-Section State ("overview" | "analytics" | "lead_priority" | "ai_agent" | "outreach")
-  const [activeOwnerSection, setActiveOwnerSection] = useState<"overview" | "analytics" | "lead_priority" | "ai_agent" | "outreach">("overview");
+  // Owner Sub-Section State ("master_agent" | "overview" | "recruiter" | "ai_agent" | "outreach" | "analytics" | "lead_priority" | "google_seo" | "search_dominance")
+  const [activeOwnerSection, setActiveOwnerSection] = useState<"master_agent" | "overview" | "recruiter" | "ai_agent" | "outreach" | "analytics" | "lead_priority" | "google_seo" | "search_dominance">("master_agent");
   // Password Protection state
   const [ownerPassword, setOwnerPassword] = useState<string>(() => {
     try {
@@ -248,6 +274,41 @@ export default function OwnerSuite({
   const activeContractorsCount = contractorsList.length;
   const monthlySubscriptionRev = activeContractorsCount * contractorSubFee;
 
+  const isOwner = Boolean(
+    currentUser?.role === "owner" ||
+    currentUser?.isPlatformOwner ||
+    currentUser?.username === "nwiller9185" ||
+    currentUser?.email?.toLowerCase() === "willernicholas9@gmail.com"
+  );
+
+  if (!isOwner) {
+    return (
+      <div className="max-w-md mx-auto my-12 bg-white border border-rose-200 rounded-3xl p-8 shadow-xl space-y-5 text-center animate-fade-in" id="owner-access-denied">
+        <div className="w-16 h-16 bg-rose-100 border border-rose-300 rounded-2xl mx-auto flex items-center justify-center text-rose-700 text-2xl shadow-inner">
+          <ShieldAlert className="w-8 h-8 text-rose-600" />
+        </div>
+        <div>
+          <div className="inline-flex items-center gap-1.5 bg-rose-100 text-rose-900 border border-rose-300 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider mb-2">
+            Restricted Territory
+          </div>
+          <h2 className="text-xl font-black text-zinc-900 font-display">Executive Console Restricted</h2>
+          <p className="text-xs text-zinc-500 mt-2 leading-relaxed">
+            This administrative console, platform revenue ledger, and AI worker controls are strictly reserved for Platform Founder Nicholas Willer (willernicholas9@gmail.com).
+          </p>
+        </div>
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => window.location.href = "/"}
+            className="w-full bg-zinc-900 hover:bg-zinc-800 text-white font-bold py-3 rounded-xl text-xs transition cursor-pointer shadow-md"
+          >
+            Return to Marketplace Forum
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!isUnlocked) {
     return (
       <div className="max-w-md mx-auto my-12 bg-white border border-zinc-200 rounded-3xl p-8 shadow-xl space-y-6 animate-fade-in text-center relative overflow-hidden" id="owner-lock-screen">
@@ -317,9 +378,11 @@ export default function OwnerSuite({
               setPasswordInput(ownerPassword);
               setPasswordError("");
             }}
-            className="text-amber-700 hover:underline font-bold text-[10px] cursor-pointer"
+            className="text-amber-800 hover:text-amber-900 hover:underline font-bold text-[10px] cursor-pointer flex items-center gap-1"
+            title="Auto-fill your saved passcode on your trusted device"
           >
-            Auto-fill passcode ({ownerPassword})
+            <KeyRound className="w-3 h-3 text-amber-600" />
+            <span>Use Saved Master Passcode</span>
           </button>
         </div>
       </div>
@@ -353,6 +416,17 @@ export default function OwnerSuite({
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            {onOpenPopulationRecruiter && (
+              <button
+                onClick={onOpenPopulationRecruiter}
+                className="px-3.5 py-2 bg-gradient-to-r from-emerald-500 via-amber-400 to-amber-500 hover:from-emerald-400 hover:to-amber-400 text-zinc-950 font-black rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-lg active:scale-95 animate-pulse"
+                title="Launch Population-Ranked AI Recruiter & Demand Finder"
+              >
+                <Bot className="w-4 h-4 fill-current text-zinc-950" />
+                <span>AI City Recruiter (50 Cities)</span>
+              </button>
+            )}
+
             <button
               onClick={() => setShowChangePasswordModal(true)}
               className="px-3 py-2 bg-zinc-800/80 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
@@ -474,6 +548,20 @@ export default function OwnerSuite({
       <div className="flex flex-wrap items-center gap-2 bg-white border border-zinc-200 p-2 rounded-2xl shadow-xs">
         <button
           type="button"
+          onClick={() => setActiveOwnerSection("master_agent")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            activeOwnerSection === "master_agent"
+              ? "bg-zinc-950 text-amber-300 shadow-md font-black ring-2 ring-amber-400"
+              : "bg-zinc-900/5 text-zinc-900 hover:bg-zinc-100 border border-zinc-300"
+          }`}
+          id="owner-subtab-master-agent"
+        >
+          <Crown className="w-4 h-4 text-amber-500" />
+          <span>⚡ Master Live-Ops Agent</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveOwnerSection("overview")}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
             activeOwnerSection === "overview"
@@ -516,6 +604,20 @@ export default function OwnerSuite({
 
         <button
           type="button"
+          onClick={() => setActiveOwnerSection("recruiter")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            activeOwnerSection === "recruiter"
+              ? "bg-gradient-to-r from-emerald-600 to-amber-600 text-white shadow-md font-black"
+              : "bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200"
+          }`}
+          id="owner-subtab-recruiter"
+        >
+          <Bot className="w-4 h-4 text-emerald-600" />
+          <span>🏙️ AI Recruiting Agent & City Tasks</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveOwnerSection("ai_agent")}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
             activeOwnerSection === "ai_agent"
@@ -525,7 +627,7 @@ export default function OwnerSuite({
           id="owner-subtab-ai-agent"
         >
           <Bot className="w-4 h-4" />
-          <span>🤖 AI Paid Ads & Revenue Agent</span>
+          <span>🤖 AI Paid Ads & Autonomous Daemon</span>
         </button>
 
         <button
@@ -541,9 +643,63 @@ export default function OwnerSuite({
           <Megaphone className="w-4 h-4" />
           <span>📣 Outreach Programs & Email Campaigns</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveOwnerSection("search_dominance")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            activeOwnerSection === "search_dominance"
+              ? "bg-gradient-to-r from-amber-600 via-amber-500 to-amber-600 text-zinc-950 shadow-md font-black ring-2 ring-amber-400"
+              : "bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-300 font-bold"
+          }`}
+          id="owner-subtab-search-dominance"
+        >
+          <Trophy className="w-4 h-4 text-amber-700 fill-amber-500" />
+          <span>🏆 #1 Search Dominance AI Agent</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveOwnerSection("google_seo")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            activeOwnerSection === "google_seo"
+              ? "bg-blue-600 text-white shadow-md font-black"
+              : "bg-blue-50 text-blue-900 hover:bg-blue-100 border border-blue-200"
+          }`}
+          id="owner-subtab-google-seo"
+        >
+          <Search className="w-4 h-4" />
+          <span>🔍 Google Search &amp; SEO Indexing</span>
+        </button>
       </div>
 
       {/* Render selected owner sub-section */}
+      {activeOwnerSection === "master_agent" && (
+        <OwnerCommandAiAgent
+          shortcuts={{
+            openStripeHub: onOpenStripeHub,
+            openMonetizeHub: onOpenMonetizeHub,
+            openAuthModal: onOpenAuthModal,
+            openEmailLogs: onOpenEmailLogs,
+            openAppStoreModal: onOpenAppStoreModal,
+            openProjectsFeed: onOpenProjectsFeed,
+            openGoogleSeo: () => setActiveOwnerSection("google_seo"),
+            openSearchDominance: () => setActiveOwnerSection("search_dominance"),
+            openPaidAdsAgent: () => setActiveOwnerSection("ai_agent"),
+            openOutreach: () => setActiveOwnerSection("outreach"),
+            openOverview: () => setActiveOwnerSection("overview"),
+            openRecruiter: () => setActiveOwnerSection("recruiter"),
+          }}
+        />
+      )}
+      {activeOwnerSection === "search_dominance" && <SearchDominanceAiAgent />}
+      {activeOwnerSection === "google_seo" && <GoogleSearchIndexingConsole />}
+      {activeOwnerSection === "recruiter" && (
+        <OwnerRecruiterConsole
+          onInjectContractor={onInjectContractor}
+          onInjectProject={onInjectProject}
+        />
+      )}
       {activeOwnerSection === "analytics" && (
         <ProjectAnalytics
           projects={projects}

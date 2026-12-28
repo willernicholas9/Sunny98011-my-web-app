@@ -1,28 +1,21 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import {
-  ShieldCheck,
   CheckCircle2,
-  DollarSign,
   Clock,
   AlertTriangle,
-  Upload,
-  Camera,
-  FileText,
-  ChevronRight,
   ChevronDown,
   ChevronUp,
-  Lock,
-  Unlock,
-  Sparkles,
-  Zap,
-  Check,
   Plus,
-  ArrowRight,
-  Building,
+  Trash2,
+  Check,
+  RotateCcw,
+  Zap,
   UserCheck,
-  CreditCard
+  ShieldCheck,
+  Scale,
+  X,
 } from "lucide-react";
-import { Project, ProjectMilestone, UserRole } from "../../types";
+import { Project, ProjectMilestone } from "../../types";
 import { monetizationService } from "../../services/monetizationService";
 
 interface ProjectMilestoneTrackerProps {
@@ -35,37 +28,82 @@ interface ProjectMilestoneTrackerProps {
 
 export const DEFAULT_PROJECT_MILESTONES = (totalBudget: number): ProjectMilestone[] => {
   const b = totalBudget || 2500;
+  const phase1 = Math.round(b * 0.3);
+  const phase2 = Math.round(b * 0.4);
+  const phase3 = Math.max(0, b - phase1 - phase2);
   return [
     {
-      id: "ms-1-demo",
-      title: "1. Demo, Site Prep & Material Drop",
-      description: "Dumpster drop, surface protection, demolition, and primary raw material delivery.",
+      id: "ms-1-prep",
+      order: 0,
+      title: "Site Prep & Material Delivery",
+      description: "Site protection, demo/prep work, and primary material drop on location.",
       percentage: 30,
-      amount: Math.round(b * 0.3),
-      status: "approved_released",
-      submittedAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-      releasedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-      contractorNotes: "Demo completed, debris hauled to dumpster, framing lumber delivered.",
+      amount: phase1,
+      status: "in_progress",
     },
     {
-      id: "ms-2-roughin",
-      title: "2. Rough-in & Primary Trades Build",
-      description: "Framing, rough plumbing/electrical/HVAC, and core installation walkthrough.",
+      id: "ms-2-build",
+      order: 1,
+      title: "Core Build & Rough-In Work",
+      description: "Primary trade execution, rough mechanical/structural install, and midway walkthrough.",
       percentage: 40,
-      amount: Math.round(b * 0.4),
-      status: "in_progress",
-      contractorNotes: "Rough-in work underway. Ready for midway inspection.",
+      amount: phase2,
+      status: "pending",
     },
     {
       id: "ms-3-finish",
-      title: "3. Finish Work, Cleanup & Final Sign-off",
-      description: "Cosmetic finishes, paint, fixtures, final sweep, and punch-list walkthrough.",
+      order: 2,
+      title: "Finishing, Cleanup & Final Walkthrough",
+      description: "Trim, cosmetic finishes, debris cleanup, punch-list check, and final dual sign-off.",
       percentage: 30,
-      amount: Math.round(b * 0.3),
+      amount: phase3,
       status: "pending",
     },
   ];
 };
+
+export function getMilestoneSummary(project: Project) {
+  const list =
+    project.milestones && project.milestones.length > 0
+      ? project.milestones
+      : DEFAULT_PROJECT_MILESTONES(project.budget || 2500);
+  const totalBudget = project.budget || 2500;
+  const totalAllocatedPercent = list.reduce((sum, m) => sum + (Number(m.percentage) || 0), 0);
+  const signedOffCount = list.filter(
+    (m) => m.status === "approved_released" || (Boolean(m.contractorSignedOff) && Boolean(m.homeownerSignedOff))
+  ).length;
+  const awaitingHomeownerCount = list.filter(
+    (m) => m.status === "submitted" || (Boolean(m.contractorSignedOff) && !m.homeownerSignedOff && m.status !== "approved_released")
+  ).length;
+  const releasedAmount = list
+    .filter((m) => m.status === "approved_released")
+    .reduce((sum, m) => sum + (Number(m.amount) || 0), 0);
+  const progressPercent = Math.min(100, Math.round((releasedAmount / (totalBudget || 1)) * 100));
+
+  return {
+    milestones: list,
+    totalCount: list.length,
+    signedOffCount,
+    awaitingHomeownerCount,
+    releasedAmount,
+    remainingAmount: Math.max(0, totalBudget - releasedAmount),
+    totalBudget,
+    totalAllocatedPercent,
+    progressPercent,
+  };
+}
+
+function formatShortDate(iso?: string): string {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return "";
+  }
+}
 
 export default function ProjectMilestoneTracker({
   project,
@@ -74,29 +112,27 @@ export default function ProjectMilestoneTracker({
   onCompleteProject,
   compact = false,
 }: ProjectMilestoneTrackerProps) {
-  const [milestones, setMilestones] = useState<ProjectMilestone[]>(() => {
-    if (project.milestones && project.milestones.length > 0) {
-      return project.milestones;
-    }
-    return DEFAULT_PROJECT_MILESTONES(project.budget || 2500);
-  });
+  const [milestones, setMilestones] = useState<ProjectMilestone[]>(() =>
+    project.milestones && project.milestones.length > 0
+      ? project.milestones
+      : DEFAULT_PROJECT_MILESTONES(project.budget || 2500)
+  );
 
-  const [expandedMilestoneId, setExpandedMilestoneId] = useState<string | null>(null);
-  const [submissionNotes, setSubmissionNotes] = useState<Record<string, string>>({});
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [photoDrafts, setPhotoDrafts] = useState<Record<string, string>>({});
+  const [revisionOpenId, setRevisionOpenId] = useState<string | null>(null);
+  const [revisionDraft, setRevisionDraft] = useState("");
+  const [feedback, setFeedback] = useState<{ kind: "success" | "info"; text: string } | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [showAddMilestoneModal, setShowAddMilestoneModal] = useState(false);
-  const [newMilestoneTitle, setNewMilestoneTitle] = useState("");
-  const [newMilestonePercent, setNewMilestonePercent] = useState<number>(20);
-  const [newMilestoneDesc, setNewMilestoneDesc] = useState("");
 
-  // Instant Express Payout State ($9.99 monetization add-on)
-  const [instantExpressModal, setInstantExpressModal] = useState<{
-    milestone: ProjectMilestone;
-    amount: number;
-  } | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newPercent, setNewPercent] = useState<number>(20);
 
-  // Sync state if project.milestones updates from outside
+  const [expressModal, setExpressModal] = useState<ProjectMilestone | null>(null);
+
   useEffect(() => {
     if (project.milestones && project.milestones.length > 0) {
       setMilestones(project.milestones);
@@ -104,601 +140,914 @@ export default function ProjectMilestoneTracker({
   }, [project.milestones]);
 
   const totalBudget = project.budget || 2500;
-  const releasedAmount = milestones
-    .filter((m) => m.status === "approved_released")
-    .reduce((sum, m) => sum + m.amount, 0);
-  const pendingVaultAmount = totalBudget - releasedAmount;
+  const totalAllocatedPercent = useMemo(
+    () => milestones.reduce((sum, m) => sum + (Number(m.percentage) || 0), 0),
+    [milestones]
+  );
+  const releasedAmount = useMemo(
+    () =>
+      milestones
+        .filter((m) => m.status === "approved_released")
+        .reduce((sum, m) => sum + (Number(m.amount) || 0), 0),
+    [milestones]
+  );
+  const signedOffCount = useMemo(
+    () => milestones.filter((m) => m.status === "approved_released").length,
+    [milestones]
+  );
+  const remainingAmount = Math.max(0, totalBudget - releasedAmount);
   const progressPercent = Math.min(100, Math.round((releasedAmount / (totalBudget || 1)) * 100));
 
-  const isHomeowner = currentUser?.id === project.customerId || currentUser?.role === "customer";
-  const isContractor = currentUser?.role === "contractor";
-  const isPlatformOwner = currentUser?.role === "owner" || currentUser?.isPlatformOwner;
+  const isPlatformOwner = Boolean(currentUser?.role === "owner" || currentUser?.isPlatformOwner);
+  const isHomeowner = Boolean(
+    currentUser && (currentUser.id === project.customerId || currentUser.role === "customer" || isPlatformOwner)
+  );
+  const isContractor = Boolean(
+    currentUser && (currentUser.role === "contractor" || isPlatformOwner)
+  );
+  const actorName = currentUser?.fullName || currentUser?.company || (isHomeowner ? "Homeowner" : "Contractor");
 
-  // Save changes locally and alert parent
-  const updateMilestonesState = (updated: ProjectMilestone[]) => {
-    setMilestones(updated);
-    project.milestones = updated;
+  const flash = (text: string, kind: "success" | "info" = "success") => {
+    setFeedback({ kind, text });
+    setTimeout(() => setFeedback(null), 4000);
+  };
+
+  const commitMilestones = (updated: ProjectMilestone[]) => {
+    const normalized = updated.map((m, idx) => ({
+      ...m,
+      order: idx,
+      updatedAt: new Date().toISOString(),
+    }));
+    setMilestones(normalized);
     if (onUpdateMilestones) {
-      onUpdateMilestones(updated);
-    }
-    try {
-      const stored = localStorage.getItem("hsws_projects");
-      if (stored) {
-        const parsed: Project[] = JSON.parse(stored);
-        const next = parsed.map((p) => {
-          if (p.id === project.id) {
-            const allReleased = updated.every((m) => m.status === "approved_released");
-            return {
-              ...p,
-              milestones: updated,
-              status: allReleased ? ("completed" as const) : p.status,
-            };
-          }
-          return p;
-        });
-        localStorage.setItem("hsws_projects", JSON.stringify(next));
-      }
-    } catch (e) {
-      console.warn("Could not save updated milestones to localStorage:", e);
+      onUpdateMilestones(normalized);
+    } else {
+      try {
+        const stored = localStorage.getItem("hsws_projects");
+        if (stored) {
+          const parsed: Project[] = JSON.parse(stored);
+          const next = parsed.map((p) => {
+            if (p.id === project.id) {
+              const allReleased = normalized.every((m) => m.status === "approved_released");
+              return {
+                ...p,
+                milestones: normalized,
+                status: allReleased ? ("completed" as const) : p.status,
+              };
+            }
+            return p;
+          });
+          localStorage.setItem("hsws_projects", JSON.stringify(next));
+        }
+      } catch {}
     }
   };
 
-  // Contractor marks milestone completed and submits for inspection
-  const handleContractorSubmit = (milestoneId: string) => {
-    const notes = submissionNotes[milestoneId] || "Stage work completed and inspected per agreement specifications.";
+  // Contractor starts a pending phase
+  const handleStartPhase = (milestoneId: string) => {
+    const updated = milestones.map((m) =>
+      m.id === milestoneId && m.status === "pending" ? { ...m, status: "in_progress" as const } : m
+    );
+    commitMilestones(updated);
+    flash("Phase marked in progress.", "info");
+  };
+
+  // Contractor signs off on phase completion
+  const handleContractorSignOff = (milestoneId: string) => {
+    const now = new Date().toISOString();
+    const noteText = (noteDrafts[milestoneId] || "").trim();
+    const photoUrl = (photoDrafts[milestoneId] || "").trim();
+    const safePhoto =
+      photoUrl && (photoUrl.startsWith("https://") || photoUrl.startsWith("http://") || photoUrl.startsWith("data:image/"))
+        ? photoUrl
+        : undefined;
+
+    let fullySigned = false;
+    const updated = milestones.map((m) => {
+      if (m.id !== milestoneId) return m;
+      const alreadyHomeownerApproved = Boolean(m.homeownerSignedOff);
+      fullySigned = alreadyHomeownerApproved;
+      return {
+        ...m,
+        contractorSignedOff: true,
+        contractorSignedOffBy: actorName,
+        contractorSignedOffAt: now,
+        submittedAt: now,
+        contractorNotes: noteText || m.contractorNotes || "Phase completed and ready for final walkthrough.",
+        proofPhotoUrl: safePhoto || m.proofPhotoUrl,
+        revisionNotes: undefined,
+        status: alreadyHomeownerApproved ? ("approved_released" as const) : ("submitted" as const),
+        releasedAt: alreadyHomeownerApproved ? now : m.releasedAt,
+      };
+    });
+
+    commitMilestones(updated);
+    if (fullySigned) {
+      flash("Both parties signed off. Phase completed and payout authorized.");
+      if (updated.every((m) => m.status === "approved_released") && onCompleteProject) {
+        onCompleteProject();
+      }
+    } else {
+      flash("Contractor sign-off recorded. Waiting for homeowner approval.");
+    }
+  };
+
+  // Contractor withdraws sign-off before homeowner releases payout
+  const handleUndoContractorSignOff = (milestoneId: string) => {
+    const updated = milestones.map((m) => {
+      if (m.id !== milestoneId || m.status === "approved_released") return m;
+      return {
+        ...m,
+        contractorSignedOff: false,
+        contractorSignedOffBy: undefined,
+        contractorSignedOffAt: undefined,
+        status: "in_progress" as const,
+      };
+    });
+    commitMilestones(updated);
+    flash("Contractor sign-off withdrawn. Phase returned to in progress.", "info");
+  };
+
+  // Homeowner signs off on phase completion and releases payout
+  const handleHomeownerSignOff = (milestoneId: string) => {
+    setIsProcessing(true);
+    const now = new Date().toISOString();
+    const target = milestones.find((m) => m.id === milestoneId);
+
     const updated = milestones.map((m) => {
       if (m.id !== milestoneId) return m;
       return {
         ...m,
-        status: "submitted" as const,
-        submittedAt: new Date().toISOString(),
-        contractorNotes: notes,
+        homeownerSignedOff: true,
+        homeownerSignedOffBy: actorName,
+        homeownerSignedOffAt: now,
+        contractorSignedOff: m.contractorSignedOff ?? true,
+        contractorSignedOffBy: m.contractorSignedOffBy || "Assigned Contractor",
+        contractorSignedOffAt: m.contractorSignedOffAt || now,
+        status: "approved_released" as const,
+        releasedAt: now,
+        revisionNotes: undefined,
       };
     });
 
-    updateMilestonesState(updated);
-    setToastMessage("✓ Stage marked complete! Submitted to homeowner for inspection & partial payout release.");
-    setTimeout(() => setToastMessage(null), 4000);
+    if (target) {
+      try {
+        monetizationService.recordEscrowCommission(
+          { ...project, budget: target.amount },
+          target.contractorSignedOffBy || "Assigned Contractor",
+          3
+        );
+      } catch {}
+    }
+
+    commitMilestones(updated);
+    setIsProcessing(false);
+    flash(`Phase signed off. $${(target?.amount || 0).toLocaleString()} authorized for release.`);
+
+    if (updated.every((m) => m.status === "approved_released") && onCompleteProject) {
+      onCompleteProject();
+    }
   };
 
-  // Homeowner or Platform Owner authorizes and releases partial escrow payout
-  const handleHomeownerRelease = (milestoneId: string) => {
-    setIsProcessing(true);
-    setTimeout(() => {
-      const target = milestones.find((m) => m.id === milestoneId);
-      const updated = milestones.map((m) => {
-        if (m.id !== milestoneId) return m;
+  // Homeowner requests revision before signing off
+  const handleRequestRevision = (milestoneId: string) => {
+    const reason = revisionDraft.trim();
+    if (!reason) return;
+    const now = new Date().toISOString();
+    const updated = milestones.map((m) => {
+      if (m.id !== milestoneId || m.status === "approved_released") return m;
+      return {
+        ...m,
+        status: "in_progress" as const,
+        contractorSignedOff: false,
+        homeownerSignedOff: false,
+        revisionNotes: reason,
+        revisionRequestedBy: actorName,
+        revisionRequestedAt: now,
+      };
+    });
+    commitMilestones(updated);
+    setRevisionOpenId(null);
+    setRevisionDraft("");
+    setExpandedId(milestoneId);
+    flash("Revision requested. Contractor sign-off cleared until updated.", "info");
+  };
+
+  // Add custom phase
+  const handleAddPhase = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTitle.trim()) return;
+    const pct = Math.max(5, Math.min(100, Number(newPercent) || 10));
+    const amount = Math.round(totalBudget * (pct / 100));
+    const created: ProjectMilestone = {
+      id: `ms-phase-${Date.now()}`,
+      order: milestones.length,
+      title: newTitle.trim(),
+      description: newDesc.trim() || "Custom project deliverable and walkthrough sign-off.",
+      percentage: pct,
+      amount,
+      status: "pending",
+    };
+    commitMilestones([...milestones, created]);
+    setNewTitle("");
+    setNewDesc("");
+    setShowAddForm(false);
+    flash("Added new project phase.");
+  };
+
+  const handleDeletePhase = (milestoneId: string) => {
+    const target = milestones.find((m) => m.id === milestoneId);
+    if (!target || target.status === "approved_released" || milestones.length <= 1) return;
+    commitMilestones(milestones.filter((m) => m.id !== milestoneId));
+    flash("Removed pending phase.", "info");
+  };
+
+  // Proportionally rebalance phases to 100% total budget
+  const handleAutoBalance = () => {
+    if (milestones.length === 0) return;
+    const sum = milestones.reduce((acc, m) => acc + (Number(m.percentage) || 0), 0) || 1;
+    let allocatedPct = 0;
+    let allocatedAmt = 0;
+    const balanced = milestones.map((m, idx) => {
+      if (idx === milestones.length - 1) {
         return {
           ...m,
-          status: "approved_released" as const,
-          releasedAt: new Date().toISOString(),
+          percentage: Math.max(1, 100 - allocatedPct),
+          amount: Math.max(0, totalBudget - allocatedAmt),
         };
-      });
-
-      // Record 3% platform commission on this partial escrow release
-      if (target) {
-        try {
-          monetizationService.recordEscrowCommission(
-            { ...project, budget: target.amount },
-            project.customerFirstName + "'s Contractor",
-            3
-          );
-        } catch {}
       }
-
-      updateMilestonesState(updated);
-      setIsProcessing(false);
-      setToastMessage(`🎉 Funds Released! $${(target?.amount || 0).toLocaleString()} transferred from Escrow Vault to Contractor.`);
-      setTimeout(() => setToastMessage(null), 4500);
-
-      // If all milestones released, optionally complete project
-      const allReleased = updated.every((m) => m.status === "approved_released");
-      if (allReleased && onCompleteProject) {
-        onCompleteProject();
-      }
-    }, 450);
+      const nextPct = Math.max(1, Math.round(((Number(m.percentage) || 1) / sum) * 100));
+      const nextAmt = Math.round((nextPct / 100) * totalBudget);
+      allocatedPct += nextPct;
+      allocatedAmt += nextAmt;
+      return { ...m, percentage: nextPct, amount: nextAmt };
+    });
+    commitMilestones(balanced);
+    flash("Phase percentages balanced to 100% of project budget.", "info");
   };
 
-  // Instant Express Same-Day Payout ($9.99 convenience fee)
   const handleExecuteInstantExpress = async () => {
-    if (!instantExpressModal) return;
+    if (!expressModal) return;
     setIsProcessing(true);
     try {
-      const res = await monetizationService.purchaseInstantEscrowExpress(
-        currentUser || { id: "contractor-1", fullName: "Verified Contractor" },
-        instantExpressModal.amount,
-        instantExpressModal.milestone.title
+      await monetizationService.purchaseInstantEscrowExpress(
+        currentUser || { id: "contractor-1", fullName: actorName },
+        expressModal.amount,
+        expressModal.title
       );
-      setToastMessage(`⚡ Instant Payout Triggered! $${instantExpressModal.amount.toLocaleString()} dispatched to debit card within 30 minutes.`);
-      setInstantExpressModal(null);
-      setTimeout(() => setToastMessage(null), 4000);
-    } catch (e) {
-      console.error(e);
+      flash(`Express cashout requested for $${expressModal.amount.toLocaleString()}.`);
+      setExpressModal(null);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  // Add custom milestone stage
-  const handleAddMilestone = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMilestoneTitle.trim()) return;
-
-    const amount = Math.round(totalBudget * (newMilestonePercent / 100));
-    const newMs: ProjectMilestone = {
-      id: `ms-custom-${Date.now()}`,
-      title: newMilestoneTitle.trim(),
-      description: newMilestoneDesc.trim() || "Custom staged milestone deliverables.",
-      percentage: newMilestonePercent,
-      amount,
-      status: "pending",
-    };
-
-    const updated = [...milestones, newMs];
-    updateMilestonesState(updated);
-    setShowAddMilestoneModal(false);
-    setNewMilestoneTitle("");
-    setNewMilestoneDesc("");
-    setToastMessage("Added custom milestone to project escrow agreement!");
-    setTimeout(() => setToastMessage(null), 3000);
-  };
+  const remainingAllocation = Math.max(5, 100 - totalAllocatedPercent);
 
   return (
-    <div className="bg-gradient-to-br from-zinc-900 via-slate-900 to-zinc-950 border-2 border-emerald-500/40 rounded-2xl p-4 sm:p-5 text-white shadow-lg space-y-4 relative overflow-hidden" id={`milestone-tracker-${project.id}`}>
-      {/* Background Glow */}
-      <div className="absolute right-0 top-0 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-
-      {/* Header Banner */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-800 pb-3.5 relative z-10">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-            <ShieldCheck className="w-5 h-5" />
+    <div
+      className="bg-white border border-zinc-200 rounded-2xl p-4 sm:p-5 space-y-4 text-zinc-900"
+      id={`milestone-tracker-${project.id}`}
+    >
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-150 pb-3.5">
+        <div className="space-y-0.5 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <h4 className="font-display font-bold text-sm text-zinc-900">
+              Phase Milestones &amp; Dual Sign-Off
+            </h4>
+            <span className="text-zinc-300" aria-hidden="true">/</span>
+            <span className="text-xs font-medium text-zinc-500 tabular-nums">
+              {signedOffCount} of {milestones.length} phases signed off
+            </span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h4 className="font-display font-black text-xs sm:text-sm text-white">
-                Milestone Escrow Vault & Progress Tracker
-              </h4>
-              <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
-                100% Escrow Protected
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-400">
-              Check off project stages to trigger safe partial payouts as work finishes.
-            </p>
-          </div>
+          <p className="text-xs text-zinc-500">
+            Both contractor and homeowner sign off on each phase before funds release.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        {(isHomeowner || isContractor) && (
           <button
             type="button"
-            onClick={() => setShowAddMilestoneModal(true)}
-            className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 px-2.5 py-1.5 rounded-lg transition flex items-center gap-1 cursor-pointer"
+            onClick={() => {
+              setNewPercent(remainingAllocation <= 60 ? remainingAllocation : 20);
+              setShowAddForm((prev) => !prev);
+            }}
+            className="px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+            id={`add-milestone-phase-btn-${project.id}`}
           >
-            <Plus className="w-3 h-3" />
-            <span>Add Custom Stage</span>
+            <Plus className="w-3.5 h-3.5" />
+            <span>{showAddForm ? "Close Form" : "Add Phase"}</span>
           </button>
-        </div>
+        )}
       </div>
 
-      {/* Escrow Financial Summary Bar */}
-      <div className="grid grid-cols-3 gap-2 bg-zinc-950/70 p-3 rounded-xl border border-zinc-800 text-center relative z-10">
-        <div>
-          <span className="text-[10px] text-zinc-400 uppercase font-semibold block">Total Escrow</span>
-          <span className="font-mono font-black text-xs sm:text-sm text-white">
+      {/* Summary Metrics Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+        <div className="space-y-0.5">
+          <span className="text-[11px] font-medium text-zinc-500 block">Progress</span>
+          <span className="font-mono font-bold text-sm text-zinc-900 tabular-nums">
+            {progressPercent}%
+          </span>
+        </div>
+        <div className="space-y-0.5">
+          <span className="text-[11px] font-medium text-zinc-500 block">Total Budget</span>
+          <span className="font-mono font-bold text-sm text-zinc-900 tabular-nums">
             ${totalBudget.toLocaleString()}
           </span>
         </div>
-        <div className="border-x border-zinc-800 px-1">
-          <span className="text-[10px] text-emerald-400 uppercase font-semibold block">Released Payouts</span>
-          <span className="font-mono font-black text-xs sm:text-sm text-emerald-400">
-            ${releasedAmount.toLocaleString()} ({progressPercent}%)
+        <div className="space-y-0.5">
+          <span className="text-[11px] font-medium text-emerald-700 block">Released</span>
+          <span className="font-mono font-bold text-sm text-emerald-700 tabular-nums">
+            ${releasedAmount.toLocaleString()}
           </span>
         </div>
-        <div>
-          <span className="text-[10px] text-amber-400 uppercase font-semibold block">In Safe Vault</span>
-          <span className="font-mono font-black text-xs sm:text-sm text-amber-400">
-            ${pendingVaultAmount.toLocaleString()}
+        <div className="space-y-0.5">
+          <span className="text-[11px] font-medium text-zinc-500 block">Remaining</span>
+          <span className="font-mono font-bold text-sm text-zinc-900 tabular-nums">
+            ${remainingAmount.toLocaleString()}
           </span>
         </div>
       </div>
 
-      {/* Multi-segment Progress Meter */}
-      <div className="space-y-1.5 relative z-10">
-        <div className="flex items-center justify-between text-[10px] text-zinc-400 font-semibold">
-          <span>Staged Payout Completion</span>
-          <span>{milestones.filter(m => m.status === "approved_released").length} of {milestones.length} Stages Released</span>
+      {/* Dynamic Segmented Progress Bar */}
+      <div className="space-y-2">
+        <div
+          className="w-full h-2.5 bg-zinc-100 rounded-full overflow-hidden flex gap-0.5 p-0.5"
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="Project milestone completion progress"
+        >
+          {milestones.map((m) => {
+            const widthShare =
+              totalAllocatedPercent > 0
+                ? (Math.max(1, Number(m.percentage) || 1) / totalAllocatedPercent) * 100
+                : 100 / Math.max(1, milestones.length);
+            const segColor =
+              m.status === "approved_released"
+                ? "bg-emerald-600"
+                : m.status === "submitted"
+                ? "bg-amber-500"
+                : m.revisionNotes
+                ? "bg-rose-500"
+                : m.status === "in_progress"
+                ? "bg-blue-600"
+                : "bg-zinc-200";
+            return (
+              <div
+                key={m.id}
+                style={{ width: `${widthShare}%` }}
+                className={`h-full rounded-xs transition-all duration-300 ${segColor}`}
+                title={`${m.title} (${m.percentage}%) — ${m.status.replace(/_/g, " ")}`}
+              />
+            );
+          })}
         </div>
-        <div className="w-full h-2.5 bg-zinc-800 rounded-full overflow-hidden flex p-0.5 gap-0.5">
-          {milestones.map((m) => (
-            <div
-              key={m.id}
-              style={{ width: `${m.percentage}%` }}
-              className={`h-full rounded-xs transition-all duration-300 ${
-                m.status === "approved_released"
-                  ? "bg-emerald-500 shadow-xs"
-                  : m.status === "submitted"
-                  ? "bg-amber-400 animate-pulse"
-                  : m.status === "in_progress"
-                  ? "bg-blue-500"
-                  : "bg-zinc-750"
-              }`}
-              title={`${m.title}: ${m.status}`}
-            />
-          ))}
+
+        {/* Allocation Integrity Notice */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" /> Signed off
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-amber-500 inline-block" /> Awaiting homeowner
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-blue-600 inline-block" /> In progress
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-xs bg-rose-500 inline-block" /> Revision needed
+            </span>
+          </div>
+
+          {totalAllocatedPercent !== 100 && (
+            <button
+              type="button"
+              onClick={handleAutoBalance}
+              className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:text-amber-900 cursor-pointer"
+              id={`balance-milestones-btn-${project.id}`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              <span className="tabular-nums">Total {totalAllocatedPercent}% — Balance to 100%</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Toast Notification Alert */}
-      {toastMessage && (
-        <div className="bg-emerald-950/90 border border-emerald-400 text-emerald-200 px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 animate-in fade-in">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
+      {/* Inline Feedback Notice */}
+      {feedback && (
+        <div
+          className={`px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border ${
+            feedback.kind === "success"
+              ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+              : "bg-zinc-50 border-zinc-200 text-zinc-800"
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback.text}</span>
         </div>
       )}
 
-      {/* Milestone Stages List */}
-      <div className="space-y-2 relative z-10">
+      {/* Inline Add Phase Form */}
+      {showAddForm && (
+        <form
+          onSubmit={handleAddPhase}
+          className="bg-zinc-50 border border-zinc-200 rounded-xl p-4 space-y-3 text-xs"
+          id={`add-phase-form-${project.id}`}
+        >
+          <div className="flex items-center justify-between">
+            <h5 className="font-bold text-zinc-900">Add Custom Project Phase</h5>
+            <button
+              type="button"
+              onClick={() => setShowAddForm(false)}
+              className="p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              aria-label="Cancel add phase"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <input
+              type="text"
+              required
+              placeholder="Phase title (e.g. Tile & Grout)"
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              className="sm:col-span-2 bg-white border border-zinc-300 rounded-lg px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+            />
+            <div className="flex items-center gap-2 bg-white border border-zinc-300 rounded-lg px-3 py-2">
+              <input
+                type="number"
+                min={5}
+                max={100}
+                value={newPercent}
+                onChange={(e) => setNewPercent(Number(e.target.value))}
+                className="w-full text-xs font-mono tabular-nums text-zinc-900 focus:outline-none"
+              />
+              <span className="text-zinc-500 font-semibold shrink-0">%</span>
+            </div>
+          </div>
+          <input
+            type="text"
+            placeholder="Deliverables required for dual sign-off..."
+            value={newDesc}
+            onChange={(e) => setNewDesc(e.target.value)}
+            className="w-full bg-white border border-zinc-300 rounded-lg px-3 py-2 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-zinc-500 tabular-nums">
+              Phase value: ${Math.round(totalBudget * (Math.max(5, Math.min(100, newPercent)) / 100)).toLocaleString()}
+            </span>
+            <button
+              type="submit"
+              className="px-4 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+            >
+              Save Phase
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Phase List with Dual Sign-Off Matrix */}
+      <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl overflow-hidden">
         {milestones.map((milestone, idx) => {
           const isReleased = milestone.status === "approved_released";
           const isSubmitted = milestone.status === "submitted";
           const isInProgress = milestone.status === "in_progress";
           const isPending = milestone.status === "pending";
-          const isExpanded = expandedMilestoneId === milestone.id;
+          const hasRevision = Boolean(milestone.revisionNotes) && !isReleased;
+          const isExpanded = expandedId === milestone.id;
+          const contractorSigned = Boolean(milestone.contractorSignedOff) || isReleased;
+          const homeownerSigned = Boolean(milestone.homeownerSignedOff) || isReleased;
+
+          const statusText = isReleased
+            ? "Dual Sign-Off Complete"
+            : isSubmitted
+            ? "Awaiting Homeowner Sign-Off"
+            : hasRevision
+            ? "Revision Requested"
+            : isInProgress
+            ? "In Progress"
+            : "Pending";
+
+          const statusColor = isReleased
+            ? "text-emerald-700"
+            : isSubmitted
+            ? "text-amber-700"
+            : hasRevision
+            ? "text-rose-700"
+            : isInProgress
+            ? "text-blue-700"
+            : "text-zinc-500";
 
           return (
-            <div
-              key={milestone.id}
-              className={`border rounded-xl transition overflow-hidden ${
-                isReleased
-                  ? "bg-emerald-950/25 border-emerald-500/40"
-                  : isSubmitted
-                  ? "bg-amber-950/30 border-amber-500/50 shadow-md"
-                  : isInProgress
-                  ? "bg-zinc-850/80 border-blue-500/40"
-                  : "bg-zinc-850/40 border-zinc-800 opacity-80"
-              }`}
-            >
-              {/* Row Header */}
-              <div className="p-3 flex items-start sm:items-center justify-between gap-2.5">
-                <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
-                  {/* Status Indicator Icon */}
-                  <div
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                      isReleased
-                        ? "bg-emerald-500 text-slate-950 font-black shadow-xs"
-                        : isSubmitted
-                        ? "bg-amber-400 text-slate-950 font-black animate-pulse"
-                        : isInProgress
-                        ? "bg-blue-600 text-white"
-                        : "bg-zinc-800 text-zinc-500"
-                    }`}
-                  >
-                    {isReleased ? (
-                      <Check className="w-4 h-4 stroke-[3]" />
-                    ) : isSubmitted ? (
-                      <Clock className="w-4 h-4" />
-                    ) : isInProgress ? (
-                      <Sparkles className="w-4 h-4" />
-                    ) : (
-                      <Lock className="w-3.5 h-3.5" />
+            <div key={milestone.id} className="bg-white">
+              {/* Phase Summary Row */}
+              <div className="p-3.5 sm:p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap text-xs">
+                      <span className="font-mono font-bold text-zinc-400 tabular-nums">
+                        {String(idx + 1).padStart(2, "0")}.
+                      </span>
+                      <span className="font-display font-bold text-zinc-900">{milestone.title}</span>
+                      <span className="text-zinc-300" aria-hidden="true">/</span>
+                      <span className={`font-semibold inline-flex items-center gap-1 ${statusColor}`}>
+                        {isReleased ? (
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        ) : hasRevision ? (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        ) : isSubmitted ? (
+                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                        ) : null}
+                        <span>{statusText}</span>
+                      </span>
+                    </div>
+                    {!compact && (
+                      <p className="text-xs text-zinc-500 leading-relaxed pl-6">
+                        {milestone.description}
+                      </p>
                     )}
                   </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bold text-xs text-white leading-tight">
-                        {milestone.title}
+                  <div className="flex items-center gap-3 shrink-0 pl-6 sm:pl-0">
+                    <div className="text-right tabular-nums">
+                      <span className="font-mono font-bold text-sm text-zinc-900 block">
+                        ${(Number(milestone.amount) || 0).toLocaleString()}
                       </span>
-                      {isReleased && (
-                        <span className="text-[9px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-1.5 py-0.2 rounded-md font-bold">
-                          ✓ Payout Released
-                        </span>
-                      )}
-                      {isSubmitted && (
-                        <span className="text-[9px] bg-amber-400/20 text-amber-300 border border-amber-400/40 px-1.5 py-0.2 rounded-md font-bold animate-pulse">
-                          ⏳ Inspection Requested
-                        </span>
-                      )}
-                      {isInProgress && (
-                        <span className="text-[9px] bg-blue-500/20 text-blue-300 border border-blue-500/40 px-1.5 py-0.2 rounded-md font-bold">
-                          🔨 Work In Progress
-                        </span>
-                      )}
+                      <span className="text-[11px] text-zinc-400">{milestone.percentage}% share</span>
                     </div>
-                    <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                      {milestone.description}
-                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : milestone.id)}
+                      className="p-1.5 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-lg transition cursor-pointer"
+                      aria-label={`Toggle details for ${milestone.title}`}
+                    >
+                      {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
 
-                {/* Amount & Expand Toggle */}
-                <div className="flex items-center gap-3 shrink-0">
-                  <div className="text-right">
-                    <span className="font-mono font-black text-xs sm:text-sm text-emerald-400 block">
-                      ${milestone.amount.toLocaleString()}
-                    </span>
-                    <span className="text-[10px] text-zinc-400">
-                      {milestone.percentage}% Stage
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setExpandedMilestoneId(isExpanded ? null : milestone.id)}
-                    className="p-1 hover:bg-white/10 text-zinc-400 hover:text-white rounded-lg transition cursor-pointer"
-                    title="Toggle stage notes & actions"
-                  >
-                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Action Buttons Strip */}
-              <div className="px-3 pb-3 pt-1 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                {/* Left Action: Contractor submit or Homeowner release */}
-                <div className="flex items-center gap-2 flex-wrap">
-                  {/* Contractor: Check off stage & request payout */}
-                  {(isInProgress || isPending) && (isContractor || isPlatformOwner) && (
-                    <button
-                      type="button"
-                      onClick={() => handleContractorSubmit(milestone.id)}
-                      className="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-3 py-1.5 rounded-lg text-xs transition shadow-xs flex items-center gap-1.5 cursor-pointer active:scale-95"
-                    >
-                      <Check className="w-3.5 h-3.5 stroke-[3]" />
-                      <span>Mark Stage Complete & Request Payout</span>
-                    </button>
-                  )}
-
-                  {/* Homeowner / Client: Check off & release partial escrow payout */}
-                  {isSubmitted && (isHomeowner || isPlatformOwner) && (
-                    <button
-                      type="button"
-                      onClick={() => handleHomeownerRelease(milestone.id)}
-                      disabled={isProcessing}
-                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-3.5 py-1.5 rounded-lg text-xs transition shadow-md flex items-center gap-1.5 cursor-pointer active:scale-95 animate-bounce"
-                    >
-                      <Unlock className="w-3.5 h-3.5" />
-                      <span>Inspect & Release ${milestone.amount.toLocaleString()} Payout</span>
-                    </button>
-                  )}
-
-                  {/* Homeowner early release if in progress */}
-                  {isInProgress && (isHomeowner || isPlatformOwner) && (
-                    <button
-                      type="button"
-                      onClick={() => handleHomeownerRelease(milestone.id)}
-                      disabled={isProcessing}
-                      className="bg-zinc-800 hover:bg-zinc-700 text-emerald-400 border border-emerald-500/30 font-bold px-2.5 py-1.5 rounded-lg text-[11px] transition cursor-pointer"
-                    >
-                      <span>Authorize Early Release (${milestone.amount.toLocaleString()})</span>
-                    </button>
-                  )}
-
-                  {/* Released Status Badge with Instant Express Option */}
-                  {isReleased && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-emerald-400 text-[11px] font-bold flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Payout Authorized & Paid</span>
+                {/* Dual Sign-Off Status Strip */}
+                <div className="pl-0 sm:pl-6 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="flex items-center justify-between gap-2 bg-zinc-50 rounded-lg px-3 py-2 border border-zinc-200/80">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700 min-w-0 truncate">
+                      <UserCheck
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          contractorSigned ? "text-emerald-600" : "text-zinc-400"
+                        }`}
+                      />
+                      <span className="truncate">
+                        Contractor:{" "}
+                        <strong className={contractorSigned ? "text-emerald-800" : "text-zinc-500"}>
+                          {contractorSigned ? "Signed Off" : "Not signed"}
+                        </strong>
                       </span>
+                    </span>
+                    {contractorSigned && milestone.contractorSignedOffAt && (
+                      <span className="text-[11px] text-zinc-400 font-mono tabular-nums shrink-0">
+                        {formatShortDate(milestone.contractorSignedOffAt)}
+                      </span>
+                    )}
+                  </div>
 
-                      {/* Contractor Instant Same-Day Escrow Express Payout Option ($9.99) */}
-                      {(isContractor || isPlatformOwner) && (
+                  <div className="flex items-center justify-between gap-2 bg-zinc-50 rounded-lg px-3 py-2 border border-zinc-200/80">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-zinc-700 min-w-0 truncate">
+                      <ShieldCheck
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          homeownerSigned ? "text-emerald-600" : "text-zinc-400"
+                        }`}
+                      />
+                      <span className="truncate">
+                        Homeowner:{" "}
+                        <strong className={homeownerSigned ? "text-emerald-800" : "text-zinc-500"}>
+                          {homeownerSigned ? "Approved" : "Pending"}
+                        </strong>
+                      </span>
+                    </span>
+                    {homeownerSigned && milestone.homeownerSignedOffAt && (
+                      <span className="text-[11px] text-zinc-400 font-mono tabular-nums shrink-0">
+                        {formatShortDate(milestone.homeownerSignedOffAt)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Action Row */}
+                <div className="pl-0 sm:pl-6 flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isPending && isContractor && (
+                      <button
+                        type="button"
+                        onClick={() => handleStartPhase(milestone.id)}
+                        className="px-3 py-1.5 bg-white hover:bg-zinc-100 text-zinc-800 border border-zinc-300 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                      >
+                        Start Phase
+                      </button>
+                    )}
+
+                    {!isReleased && !contractorSigned && isContractor && (
+                      <button
+                        type="button"
+                        onClick={() => handleContractorSignOff(milestone.id)}
+                        className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                        id={`contractor-signoff-btn-${milestone.id}`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Contractor Sign Off</span>
+                      </button>
+                    )}
+
+                    {!isReleased && contractorSigned && isContractor && (
+                      <button
+                        type="button"
+                        onClick={() => handleUndoContractorSignOff(milestone.id)}
+                        className="px-3 py-1.5 bg-white hover:bg-zinc-100 text-zinc-600 border border-zinc-300 rounded-lg text-xs font-semibold transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>Undo Sign-Off</span>
+                      </button>
+                    )}
+
+                    {!isReleased && isHomeowner && (
+                      <>
                         <button
                           type="button"
-                          onClick={() => setInstantExpressModal({ milestone, amount: milestone.amount })}
-                          className="bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-extrabold text-[10px] px-2.5 py-1 rounded-md transition shadow-xs flex items-center gap-1 cursor-pointer"
-                          title="Instant same-day debit card cashout for $9.99 express fee"
+                          disabled={isProcessing}
+                          onClick={() => handleHomeownerSignOff(milestone.id)}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                            isSubmitted
+                              ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                              : "bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300"
+                          }`}
+                          id={`homeowner-signoff-btn-${milestone.id}`}
                         >
-                          <Zap className="w-3 h-3 fill-slate-950" />
-                          <span>Instant Cashout ($9.99 Express)</span>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {isSubmitted
+                              ? `Approve & Release $${(Number(milestone.amount) || 0).toLocaleString()}`
+                              : "Homeowner Sign Off & Release"}
+                          </span>
                         </button>
-                      )}
-                    </div>
-                  )}
+
+                        {isSubmitted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRevisionOpenId(revisionOpenId === milestone.id ? null : milestone.id);
+                              setRevisionDraft("");
+                            }}
+                            className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                          >
+                            Request Revision
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    {isReleased && isContractor && (
+                      <button
+                        type="button"
+                        onClick={() => setExpressModal(milestone)}
+                        className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <Zap className="w-3 h-3" />
+                        <span>Express Payout ($9.99)</span>
+                      </button>
+                    )}
+
+                    {!currentUser && (
+                      <span className="text-[11px] text-zinc-400">
+                        Sign in as homeowner or assigned contractor to sign off phases.
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isExpanded ? null : milestone.id)}
+                      className="text-[11px] font-semibold text-zinc-500 hover:text-zinc-900 underline cursor-pointer whitespace-nowrap"
+                    >
+                      {isExpanded ? "Hide Log" : "Notes & Proof"}
+                    </button>
+                    {!isReleased && milestones.length > 1 && (isHomeowner || isPlatformOwner) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePhase(milestone.id)}
+                        className="p-1 text-zinc-400 hover:text-rose-600 rounded-md cursor-pointer"
+                        title="Remove phase"
+                        aria-label={`Remove ${milestone.title}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Right: Notes link */}
-                <button
-                  type="button"
-                  onClick={() => setExpandedMilestoneId(isExpanded ? null : milestone.id)}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 underline cursor-pointer"
-                >
-                  {milestone.contractorNotes ? "View Stage Log" : "Add Note / Proof"}
-                </button>
-              </div>
-
-              {/* Expanded Inspection Log & Notes */}
-              {isExpanded && (
-                <div className="p-3 bg-black/40 border-t border-zinc-800/80 text-xs space-y-2.5 animate-in fade-in">
-                  {milestone.contractorNotes && (
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-zinc-400 block">Contractor Field Notes:</span>
-                      <p className="text-zinc-300 italic bg-zinc-900/80 p-2 rounded-lg border border-zinc-800">
-                        "{milestone.contractorNotes}"
-                      </p>
+                {/* Inline Revision Request Box */}
+                {revisionOpenId === milestone.id && (
+                  <div className="sm:ml-6 bg-rose-50 border border-rose-200 rounded-xl p-3 space-y-2 text-xs">
+                    <label className="font-bold text-rose-900 block">
+                      What needs attention before sign-off?
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Touch up baseboard gap near hallway corner..."
+                      value={revisionDraft}
+                      onChange={(e) => setRevisionDraft(e.target.value)}
+                      className="w-full bg-white border border-rose-200 rounded-lg px-3 py-1.5 text-xs text-zinc-900 focus:border-rose-500 focus:outline-none"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setRevisionOpenId(null)}
+                        className="px-3 py-1 text-xs font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRequestRevision(milestone.id)}
+                        disabled={!revisionDraft.trim()}
+                        className="px-3 py-1 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg text-xs font-bold cursor-pointer"
+                      >
+                        Send Revision Request
+                      </button>
                     </div>
-                  )}
+                  </div>
+                )}
 
-                  {milestone.submittedAt && (
-                    <div className="text-[10px] text-zinc-400 flex items-center gap-2">
-                      <span>Submitted: {new Date(milestone.submittedAt).toLocaleString()}</span>
-                      {milestone.releasedAt && (
-                        <span>• Released: {new Date(milestone.releasedAt).toLocaleString()}</span>
-                      )}
-                    </div>
-                  )}
+                {/* Expanded Notes & Proof Panel */}
+                {isExpanded && (
+                  <div className="sm:ml-6 bg-zinc-50 border border-zinc-200 rounded-xl p-3.5 space-y-3 text-xs">
+                    {milestone.revisionNotes && (
+                      <div className="text-rose-900 bg-rose-50 border border-rose-200 rounded-lg p-2.5 space-y-0.5">
+                        <span className="font-bold block">Revision Note</span>
+                        <p>{milestone.revisionNotes}</p>
+                        {milestone.revisionRequestedAt && (
+                          <span className="text-[11px] text-rose-700 block tabular-nums">
+                            {milestone.revisionRequestedBy || "Homeowner"} /{" "}
+                            {new Date(milestone.revisionRequestedAt).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
-                  {/* Add or Edit Note Input */}
-                  {!isReleased && (
-                    <div className="space-y-1.5 pt-1">
-                      <label className="text-[10px] font-bold uppercase text-zinc-400 block">
-                        Inspection Log Note:
-                      </label>
-                      <div className="flex gap-2">
+                    {milestone.contractorNotes && (
+                      <div className="space-y-0.5">
+                        <span className="text-[11px] font-semibold text-zinc-500 block">
+                          Field Completion Note
+                        </span>
+                        <p className="text-zinc-800">{milestone.contractorNotes}</p>
+                      </div>
+                    )}
+
+                    {milestone.proofPhotoUrl && (
+                      <div className="space-y-1">
+                        <span className="text-[11px] font-semibold text-zinc-500 block">
+                          Attached Proof Photo
+                        </span>
+                        <img
+                          src={milestone.proofPhotoUrl}
+                          alt={`${milestone.title} proof`}
+                          className="w-full max-w-xs h-36 object-cover rounded-lg border border-zinc-200"
+                          referrerPolicy="no-referrer"
+                        />
+                      </div>
+                    )}
+
+                    {(milestone.contractorSignedOffBy || milestone.homeownerSignedOffBy) && (
+                      <div className="text-[11px] text-zinc-500 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                        {milestone.contractorSignedOffBy && (
+                          <span>
+                            Contractor sign-off: <strong className="text-zinc-700">{milestone.contractorSignedOffBy}</strong>
+                            {milestone.contractorSignedOffAt ? ` (${new Date(milestone.contractorSignedOffAt).toLocaleString()})` : ""}
+                          </span>
+                        )}
+                        {milestone.homeownerSignedOffBy && (
+                          <span>
+                            Homeowner approval: <strong className="text-zinc-700">{milestone.homeownerSignedOffBy}</strong>
+                            {milestone.homeownerSignedOffAt ? ` (${new Date(milestone.homeownerSignedOffAt).toLocaleString()})` : ""}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {!isReleased && (isContractor || isHomeowner) && (
+                      <div className="space-y-2 pt-2 border-t border-zinc-200">
                         <input
                           type="text"
-                          placeholder="e.g. Passed plumbing pressure test, ready for tile..."
-                          value={submissionNotes[milestone.id] || ""}
-                          onChange={(e) => setSubmissionNotes({ ...submissionNotes, [milestone.id]: e.target.value })}
-                          className="flex-1 bg-zinc-900 border border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                          placeholder="Add completion note or inspection update..."
+                          value={noteDrafts[milestone.id] ?? ""}
+                          onChange={(e) =>
+                            setNoteDrafts((prev) => ({ ...prev, [milestone.id]: e.target.value }))
+                          }
+                          className="w-full bg-white border border-zinc-300 rounded-lg px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
                         />
+                        {isContractor && (
+                          <input
+                            type="url"
+                            placeholder="Optional proof photo URL (https://...)"
+                            value={photoDrafts[milestone.id] ?? ""}
+                            onChange={(e) =>
+                              setPhotoDrafts((prev) => ({ ...prev, [milestone.id]: e.target.value }))
+                            }
+                            className="w-full bg-white border border-zinc-300 rounded-lg px-3 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                          />
+                        )}
                         <button
                           type="button"
                           onClick={() => {
-                            const note = submissionNotes[milestone.id];
-                            if (note) {
-                              const updated = milestones.map(m => m.id === milestone.id ? { ...m, contractorNotes: note } : m);
-                              updateMilestonesState(updated);
-                              setToastMessage("Note saved to milestone inspection log.");
-                              setTimeout(() => setToastMessage(null), 2500);
-                            }
+                            const note = (noteDrafts[milestone.id] || "").trim();
+                            const photo = (photoDrafts[milestone.id] || "").trim();
+                            if (!note && !photo) return;
+                            const updated = milestones.map((m) =>
+                              m.id === milestone.id
+                                ? {
+                                    ...m,
+                                    contractorNotes: note || m.contractorNotes,
+                                    proofPhotoUrl:
+                                      photo && (photo.startsWith("https://") || photo.startsWith("http://"))
+                                        ? photo
+                                        : m.proofPhotoUrl,
+                                  }
+                                : m
+                            );
+                            commitMilestones(updated);
+                            setNoteDrafts((prev) => ({ ...prev, [milestone.id]: "" }));
+                            setPhotoDrafts((prev) => ({ ...prev, [milestone.id]: "" }));
+                            flash("Updated phase log.", "info");
                           }}
-                          className="bg-zinc-800 hover:bg-zinc-700 text-white font-bold px-3 py-1.5 rounded-lg text-xs"
+                          className="px-3.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-bold cursor-pointer"
                         >
-                          Save
+                          Save Note
                         </button>
                       </div>
-                    </div>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
       </div>
 
-      {/* Instant Escrow Express Payout Modal ($9.99) */}
-      {instantExpressModal && (
-        <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-zinc-900 border-2 border-amber-500/60 rounded-3xl max-w-md w-full p-6 text-white space-y-4 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                <Zap className="w-5 h-5" />
-              </div>
+      {/* Express Payout Modal */}
+      {expressModal && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-zinc-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-zinc-900">
+            <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="font-display font-black text-base text-white">Instant Same-Day Escrow Express</h3>
-                <span className="text-[10px] bg-amber-400/20 text-amber-300 px-2 py-0.5 rounded-full font-bold">
-                  Instant RTP / Debit Card
+                <h3 className="font-display font-bold text-base">Express Same-Day Payout</h3>
+                <p className="text-xs text-zinc-500 mt-0.5">{expressModal.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExpressModal(null)}
+                className="p-1 text-zinc-400 hover:text-zinc-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="divide-y divide-zinc-200 border border-zinc-200 rounded-xl text-xs">
+              <div className="p-3 flex justify-between tabular-nums">
+                <span className="text-zinc-500">Released Phase Amount</span>
+                <span className="font-mono font-bold">${expressModal.amount.toLocaleString()}</span>
+              </div>
+              <div className="p-3 flex justify-between tabular-nums">
+                <span className="text-zinc-500">Express Transfer Fee</span>
+                <span className="font-mono font-semibold text-amber-700">$9.99</span>
+              </div>
+              <div className="p-3 flex justify-between tabular-nums font-bold">
+                <span>Net Deposit</span>
+                <span className="font-mono text-emerald-700">
+                  ${Math.max(0, expressModal.amount - 9.99).toFixed(2)}
                 </span>
               </div>
             </div>
-
-            <p className="text-xs text-zinc-300 leading-relaxed">
-              Standard bank ACH takes 2-3 business days. With <strong>Instant Escrow Express</strong>, receive your <strong>${instantExpressModal.amount.toLocaleString()}</strong> payout directly to your linked debit card within 30 minutes.
-            </p>
-
-            <div className="bg-zinc-950 p-3.5 rounded-2xl border border-zinc-800 space-y-1.5 text-xs">
-              <div className="flex justify-between text-zinc-400">
-                <span>Milestone Released:</span>
-                <span className="font-bold text-white">${instantExpressModal.amount.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between text-zinc-400">
-                <span>Instant RTP Convenience Fee:</span>
-                <span className="font-bold text-amber-400">$9.99</span>
-              </div>
-              <div className="flex justify-between border-t border-zinc-800 pt-1.5 font-bold text-emerald-400">
-                <span>Net Instant Deposit:</span>
-                <span className="font-mono text-sm">${(instantExpressModal.amount - 9.99).toFixed(2)}</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setInstantExpressModal(null)}
-                className="w-1/2 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-xs transition cursor-pointer"
+                onClick={() => setExpressModal(null)}
+                className="w-1/2 py-2.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 rounded-xl text-xs font-bold cursor-pointer"
               >
-                Standard Free ACH
+                Keep Free ACH
               </button>
               <button
                 type="button"
-                onClick={handleExecuteInstantExpress}
                 disabled={isProcessing}
-                className="w-1/2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition shadow-md cursor-pointer flex items-center justify-center gap-1.5"
+                onClick={handleExecuteInstantExpress}
+                className="w-1/2 py-2.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
-                <Zap className="w-4 h-4 fill-slate-950" />
-                <span>Cash Out Now ($9.99)</span>
+                Cash Out Now ($9.99)
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Add Custom Milestone Modal */}
-      {showAddMilestoneModal && (
-        <div className="fixed inset-0 z-60 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-3xl max-w-md w-full p-6 text-white space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <h3 className="font-display font-black text-sm text-white flex items-center gap-2">
-                <Plus className="w-4 h-4 text-emerald-400" />
-                <span>Add Custom Project Milestone</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowAddMilestoneModal(false)}
-                className="text-zinc-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleAddMilestone} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-zinc-400 font-bold mb-1">Stage Title</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Stage 4: Tile & Countertop Install"
-                  value={newMilestoneTitle}
-                  onChange={(e) => setNewMilestoneTitle(e.target.value)}
-                  required
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white"
-                />
-              </div>
-
-              <div>
-                <label className="block text-zinc-400 font-bold mb-1">
-                  Budget Percentage ({newMilestonePercent}% = ${Math.round(totalBudget * (newMilestonePercent / 100)).toLocaleString()})
-                </label>
-                <input
-                  type="range"
-                  min="5"
-                  max="60"
-                  step="5"
-                  value={newMilestonePercent}
-                  onChange={(e) => setNewMilestonePercent(Number(e.target.value))}
-                  className="w-full accent-emerald-500"
-                />
-              </div>
-
-              <div>
-                <label className="block text-zinc-400 font-bold mb-1">Stage Deliverables / Description</label>
-                <textarea
-                  rows={2}
-                  placeholder="Describe the completion criteria required for payout..."
-                  value={newMilestoneDesc}
-                  onChange={(e) => setNewMilestoneDesc(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl p-2.5 text-xs text-white resize-none"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddMilestoneModal(false)}
-                  className="w-1/2 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold rounded-xl"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="w-1/2 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-xl"
-                >
-                  Save Stage
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

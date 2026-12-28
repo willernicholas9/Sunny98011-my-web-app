@@ -1,6 +1,14 @@
 import React, { useState } from "react";
+import { signInWithPopup } from "firebase/auth";
+import { auth, googleProvider } from "../firebase";
+import {
+  fetchUserProfileFromFirestore,
+  OWNER_ADMIN_EMAIL,
+  saveContractorToFirestore,
+  syncUserProfileToFirestore,
+} from "../services/firestoreSync";
 import { UserRole } from "../types";
-import { X, User, Lock, Mail, Phone, CreditCard, KeyRound, CheckSquare, Eye, EyeOff, ShieldCheck, FileText, CheckCircle, Save, Check, Sparkles, Gift, Flame, Zap } from "lucide-react";
+import { X, User, Lock, Mail, Phone, CreditCard, KeyRound, CheckSquare, Eye, EyeOff, ShieldCheck, FileText, CheckCircle, Save, Check, Sparkles, Gift, Flame, Zap, Loader2, AlertCircle } from "lucide-react";
 import { CITIES } from "../data/cities";
 import { acquisitionSprintService } from "../services/acquisitionSprintService";
 
@@ -55,6 +63,8 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
 
   // General controls
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
 
   const TRADE_OPTIONS = [
     "Landscaping",
@@ -77,12 +87,24 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
     }
   };
 
-  const handleCitySelect = (cityName: string) => {
-    const foundCity = CITIES.find(c => c.name === cityName);
+  const handleCitySelect = (val: string) => {
+    let targetName = val;
+    let targetState = "";
+    if (val.includes("|")) {
+      const parts = val.split("|");
+      targetName = parts[0];
+      targetState = parts[1];
+    }
+    const foundCity = targetState
+      ? CITIES.find((c) => c.name === targetName && c.state === targetState)
+      : CITIES.find((c) => c.name === targetName);
+
     if (foundCity) {
       setCity(foundCity.name);
       setState(foundCity.state);
       setZipCode(foundCity.zipCode);
+    } else {
+      setCity(targetName);
     }
   };
 
@@ -174,35 +196,37 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
 
       onSuccess(enrolledUser);
     } else {
-      // Mock Login
-      // Check preset lists, or simulate login success
-      const loggedInUser = username.toLowerCase() === "nwiller9185" ? {
-        id: "owner-1",
-        username: "nwiller9185",
-        fullName: "Nicholas Willer",
-        email: "willernicholas9@gmail.com",
-        phone: "512-555-9185",
-        address: "7185 Owner Drive",
-        city: "Austin",
-        state: "TX",
-        zipCode: "78701",
-        creditCard: { number: "4111222233334444", expiry: "12/29", cvv: "918" },
-        role,
-        isPlatformOwner: true,
-        createdAt: new Date().toISOString(),
-        ...(role === "contractor" && {
-          company: "Willer Construction Industries",
+      // Mock Login with strict password verification for Owner account
+      const isOwnerAttempt = username.toLowerCase() === "nwiller9185" || email.toLowerCase() === "willernicholas9@gmail.com" || role === ("owner" as UserRole);
+      if (isOwnerAttempt) {
+        const currentOwnerPass = localStorage.getItem("hsws_owner_password") || "ownerpass123";
+        if (password !== currentOwnerPass) {
+          alert("❌ Access Denied: Incorrect Platform Owner Master Passcode.");
+          return;
+        }
+        const ownerProfile = {
+          id: "owner-1",
+          username: "nwiller9185",
+          fullName: "Nicholas Willer",
+          email: "willernicholas9@gmail.com",
+          phone: "512-555-9185",
+          address: "7185 Owner Drive",
+          city: "Austin",
+          state: "TX",
+          zipCode: "78701",
+          creditCard: { number: "4111222233334444", expiry: "12/29", cvv: "918" },
+          role: "owner" as UserRole,
+          isPlatformOwner: true,
+          createdAt: new Date().toISOString(),
+          company: "Willer Construction Industries & Owner Suite",
           avatarUrl: "https://images.unsplash.com/photo-1540569014015-19a7be504e3a?w=150&auto=format&fit=crop&q=80",
           trades: ["Landscaping", "Garden Work", "Gutter Cleaning", "General Handyman Projects"],
-          insuranceUrl: "liability-willer-2026.pdf",
-          insuranceName: "State Farm - Premium Coverage #91852",
-          subscriptionActive: true,
-          emailNotificationsEnabled: true,
-          reviews: [
-            { id: "rev-r1", reviewerName: "Alice Woods", rating: 5, comment: "Exceptional speed and service quality!", date: "2026-06-02" }
-          ],
-        }),
-      } : {
+        };
+        onSuccess(ownerProfile);
+        return;
+      }
+
+      const loggedInUser = {
         id: role === "customer" ? "cust-1" : "contractor-1",
         username,
         fullName: role === "customer" ? "John Doe" : "Michael Smith",
@@ -231,6 +255,113 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setGoogleError(null);
+    setIsGoogleLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const fbUser = cred.user;
+      const fbEmail = (fbUser.email || "").trim().toLowerCase();
+      const isOwnerEmail = fbEmail === OWNER_ADMIN_EMAIL;
+      const targetRole: UserRole = isOwnerEmail
+        ? "owner"
+        : role === "contractor"
+          ? "contractor"
+          : "customer";
+
+      let existingProfile = await fetchUserProfileFromFirestore(fbUser.uid);
+
+      if (!existingProfile) {
+        const displayName = fbUser.displayName?.trim() || fbEmail.split("@")[0] || "Hot Spot Member";
+        await syncUserProfileToFirestore(fbUser.uid, {
+          fullName: displayName,
+          email: fbUser.email || `${fbUser.uid}@hotspotworkshop.com`,
+          role: targetRole,
+          phone: phone.trim() || undefined,
+          address: address.trim() || undefined,
+          city: city || "Austin",
+          state: state || "TX",
+          zipCode: zipCode || "78701",
+        });
+
+        if (targetRole === "contractor") {
+          const contractorTrades =
+            selectedTrades.length > 0 ? selectedTrades : ["General Handyman Projects"];
+          await saveContractorToFirestore(fbUser.uid, {
+            id: fbUser.uid,
+            fullName: displayName,
+            company: company.trim() || undefined,
+            avatarUrl: fbUser.photoURL || undefined,
+            city: city || "Austin",
+            state: state || "TX",
+            zipCode: zipCode || "78701",
+            trades: contractorTrades,
+            availableNow: availableNow,
+            verifiedProBadge: isOwnerEmail,
+            completedProjectsCount: 0,
+          });
+        }
+
+        existingProfile = await fetchUserProfileFromFirestore(fbUser.uid);
+      }
+
+      const baseProfile = existingProfile || {
+        id: fbUser.uid,
+        firebaseUid: fbUser.uid,
+        username: fbEmail.split("@")[0] || fbUser.uid,
+        fullName: fbUser.displayName || "Hot Spot Member",
+        email: fbUser.email || "",
+        phone: phone || "512-555-0100",
+        address: address || "Verified Local Address",
+        city: city || "Austin",
+        state: state || "TX",
+        zipCode: zipCode || "78701",
+        creditCard: { number: "•••• •••• •••• 4242", expiry: "12/29", cvv: "•••" },
+        role: targetRole,
+        isPlatformOwner: isOwnerEmail,
+        createdAt: new Date().toISOString(),
+        avatarUrl: fbUser.photoURL || undefined,
+        trades: selectedTrades.length > 0 ? selectedTrades : ["General Handyman Projects"],
+        reviews: [],
+        subscriptionActive: true,
+        emailNotificationsEnabled: true,
+        availableNow,
+      };
+
+      const hydratedUser = {
+        ...baseProfile,
+        avatarUrl: fbUser.photoURL || baseProfile.avatarUrl,
+        isPlatformOwner: isOwnerEmail || Boolean(baseProfile.isPlatformOwner),
+      };
+
+      const enrolledUser = isRegister
+        ? acquisitionSprintService.enrollUserInFirst1000Promo(hydratedUser)
+        : hydratedUser;
+
+      onSuccess(enrolledUser);
+    } catch (err: any) {
+      const code = err?.code || "";
+      if (code === "auth/popup-closed-by-user") {
+        setGoogleError("Google sign-in popup was closed before completing.");
+      } else if (code === "auth/popup-blocked") {
+        setGoogleError("Sign-in popup was blocked by your browser. Please allow popups and try again.");
+      } else {
+        let friendly = err?.message || "Unable to complete Google sign-in right now.";
+        try {
+          const parsed = JSON.parse(friendly);
+          if (parsed?.error) {
+            friendly = `Cloud profile sync error (${parsed.operationType || "write"}): ${parsed.error}`;
+          }
+        } catch {
+          // plain error string
+        }
+        setGoogleError(friendly);
+      }
+    } finally {
+      setIsGoogleLoading(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4 z-55 overflow-y-auto" role="dialog" aria-modal="true" id="auth-modal">
       <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-xl border border-zinc-200">
@@ -249,6 +380,70 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
         </div>
 
         <form onSubmit={handleFormSubmit} className="p-6 space-y-6">
+          {/* Live Firebase Google Sign-In Section */}
+          <div className="bg-zinc-50 border border-zinc-200 rounded-2xl p-4 space-y-3" id="firebase-google-auth-box">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-zinc-900 flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                Live Cloud Account Sign-In
+              </span>
+              <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                Firebase Auth &bull; Syncs Everywhere
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={isGoogleLoading}
+              id="google-signin-btn"
+              className="w-full py-2.5 px-4 bg-white hover:bg-zinc-100 text-zinc-900 border border-zinc-300 rounded-xl text-xs font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60"
+            >
+              {isGoogleLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-amber-600" />
+                  <span>Connecting Google Account...</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>
+                    Continue with Google as{" "}
+                    {role === "owner" ? "Owner" : role === "contractor" ? "Contractor" : "Homeowner"}
+                  </span>
+                </>
+              )}
+            </button>
+
+            {googleError && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 rounded-xl px-3 py-2 text-[11px] font-semibold flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                <span>{googleError}</span>
+              </div>
+            )}
+
+            <p className="text-[10px] text-zinc-500 text-center">
+              Choose your account type below before clicking Google Sign-In, or use classic credentials underneath.
+            </p>
+          </div>
+
           {/* First 1,000 Signups 1-Month Free Platform Use Banner (Runs until October 28, 2026) */}
           {isRegister && (
             <div className="bg-gradient-to-r from-amber-500 via-amber-600 to-amber-700 text-white rounded-2xl p-4 shadow-md border border-amber-400 relative overflow-hidden" id="first-1000-promo-banner">
@@ -300,19 +495,8 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
           {/* Target Role Selector block */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label className="block text-xs font-bold text-zinc-400 uppercase tracking-wider">Select Account Type</label>
-              <button
-                type="button"
-                onClick={() => {
-                  const currentOwnerPass = localStorage.getItem("hsws_owner_password") || "ownerpass123";
-                  setUsername("nwiller9185");
-                  setPassword(currentOwnerPass);
-                  setRole("owner" as UserRole);
-                }}
-                className="text-[11px] font-extrabold text-amber-700 hover:text-amber-800 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
-              >
-                👑 Auto-Fill Platform Owner Login
-              </button>
+              <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider">Select Account Type</label>
+              <span className="text-[10px] text-zinc-400 font-mono">🔒 Encrypted Access</span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5 bg-zinc-100 p-1 rounded-xl">
@@ -345,6 +529,7 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
                 onClick={() => {
                   setRole("owner" as UserRole);
                   setUsername("nwiller9185");
+                  setPassword("");
                 }}
                 className={`flex items-center justify-center gap-1 py-2 text-xs font-bold rounded-lg transition ${
                   role === "owner"
@@ -483,13 +668,13 @@ export default function AuthModal({ onClose, onSuccess }: AuthModalProps) {
                 <div className="md:col-span-2">
                   <label className="block text-xs font-semibold text-zinc-650 mb-1">Active Region (City)</label>
                   <select
-                    value={city}
+                    value={state ? `${city}|${state}` : city}
                     onChange={(e) => handleCitySelect(e.target.value)}
                     className="w-full bg-zinc-50 border border-zinc-300 rounded-xl px-3 py-2 text-xs focus:ring-1 focus:ring-amber-500 focus:bg-white focus:outline-hidden"
                     id="auth-select-city"
                   >
                     {CITIES.map((c) => (
-                      <option key={c.zipCode} value={c.name}>
+                      <option key={`${c.state}-${c.name}-${c.zipCode}`} value={`${c.name}|${c.state}`}>
                         {c.name}, {c.state} ({c.zipCode})
                       </option>
                     ))}

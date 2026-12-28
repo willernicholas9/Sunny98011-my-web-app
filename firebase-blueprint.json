@@ -1,0 +1,493 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing role, contact PII, and service area.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "zipCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer", "contractor", "owner"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "fullName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "ContractorPublic": {
+      "title": "ContractorPublic",
+      "description": "Public contractor directory listing (no private phone, address, or email PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "zipCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "trades": {
+          "type": "array",
+          "description": "Up to 15 trade specialties"
+        },
+        "verifiedProBadge": {
+          "type": "boolean"
+        },
+        "availableNow": {
+          "type": "boolean"
+        },
+        "completedProjectsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "fullName", "city", "state", "zipCode", "trades", "createdAt", "updatedAt"]
+    },
+    "ProjectPublic": {
+      "title": "ProjectPublic",
+      "description": "Public marketplace home improvement project listing (private PII is isolated in privateContact subcollection).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerFirstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 5000
+        },
+        "type": {
+          "type": "string",
+          "enum": ["home", "business"]
+        },
+        "budget": {
+          "type": "number"
+        },
+        "city": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "state": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32
+        },
+        "zipCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "bid_placed", "accepted", "completed"]
+        },
+        "acceptedContractorUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "agreedByCustomer": {
+          "type": "boolean"
+        },
+        "agreedByContractor": {
+          "type": "boolean"
+        },
+        "serviceFeeCharge": {
+          "type": "number"
+        },
+        "isEmergency": {
+          "type": "boolean"
+        },
+        "isBoosted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "customerUid",
+        "customerFirstName",
+        "title",
+        "description",
+        "type",
+        "budget",
+        "city",
+        "state",
+        "zipCode",
+        "status",
+        "agreedByCustomer",
+        "agreedByContractor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectPrivateContact": {
+      "title": "ProjectPrivateContact",
+      "description": "Isolated customer PII for a project, unlocked only for the project owner, accepted contractor, or platform admin.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerLastName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customerAddress": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["projectId", "customerUid", "customerAddress", "createdAt", "updatedAt"]
+    },
+    "ProjectBid": {
+      "title": "ProjectBid",
+      "description": "Contractor bid placed under a project document.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contractorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contractorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "contractorCompany": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "amount": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "completionDays": {
+          "type": "number"
+        },
+        "materialsIncluded": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "counter_by_customer", "counter_by_contractor", "accepted", "declined"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "projectId", "projectOwnerUid", "contractorUid", "contractorName", "amount", "message", "status", "createdAt", "updatedAt"]
+    },
+    "ProjectMilestoneDoc": {
+      "title": "ProjectMilestoneDoc",
+      "description": "Project phase milestone record supporting dual homeowner and contractor sign-off under a parent project.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectOwnerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contractorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "order": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "in_progress", "submitted", "approved_released", "disputed"]
+        },
+        "proofPhotoUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "contractorNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "releasedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "contractorSignedOff": {
+          "type": "boolean"
+        },
+        "contractorSignedOffBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "contractorSignedOffAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "homeownerSignedOff": {
+          "type": "boolean"
+        },
+        "homeownerSignedOffBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "homeownerSignedOffAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "revisionNotes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "revisionRequestedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "revisionRequestedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "projectId", "projectOwnerUid", "title", "description", "percentage", "amount", "order", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server-controlled admin role assignment marker.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": ["uid", "email"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profiles protected against unauthorized cross-user PII access."
+    },
+    "/contractors/{contractorId}": {
+      "schema": { "$ref": "#/entities/ContractorPublic" },
+      "description": "Public verified contractor directory listings without PII."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectPublic" },
+      "description": "Marketplace project postings."
+    },
+    "/projects/{projectId}/privateContact/{docId}": {
+      "schema": { "$ref": "#/entities/ProjectPrivateContact" },
+      "description": "Protected homeowner contact details accessible only to owner, accepted contractor, or admin."
+    },
+    "/projects/{projectId}/bids/{bidId}": {
+      "schema": { "$ref": "#/entities/ProjectBid" },
+      "description": "Contractor bids anchored to a parent project."
+    },
+    "/projects/{projectId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/ProjectMilestoneDoc" },
+      "description": "Project phase milestones with dual homeowner and contractor sign-off tracking."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Platform administrator UID allowlist."
+    }
+  }
+}

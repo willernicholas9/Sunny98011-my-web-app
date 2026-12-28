@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { EmailLog } from "../types";
 import { 
   Mail, CheckCircle2, Trash2, Shield, Clock, Sparkles, Search, 
@@ -24,7 +24,82 @@ export default function EmailSimulator({
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [inspectingLog, setInspectingLog] = useState<EmailLog | null>(null);
   const [copiedLogId, setCopiedLogId] = useState<string | null>(null);
-  const [showSimulateActions, setShowSimulateActions] = useState(true);
+  const [showSimulateActions, setShowSimulateActions] = useState(false);
+  const [showCompose, setShowCompose] = useState(true);
+  const [providerStatus, setProviderStatus] = useState<{
+    mode: string;
+    liveDeliveryEnabled: boolean;
+    provider: string;
+    fromAddress: string;
+  } | null>(null);
+  const [composeEmail, setComposeEmail] = useState("");
+  const [composeSubject, setComposeSubject] = useState("Hot Spot Work Shop — Live Relay Check");
+  const [composeBody, setComposeBody] = useState("Hello! This confirms Hot Spot Work Shop transactional email relay is active.");
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [sendFeedback, setSendFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/email/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data?.success) {
+          setProviderStatus({
+            mode: data.mode,
+            liveDeliveryEnabled: Boolean(data.liveDeliveryEnabled),
+            provider: data.provider || "Local Relay Log",
+            fromAddress: data.fromAddress || "alerts@hotspotworkshop.com",
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSendRealEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSendFeedback(null);
+    setSendingEmail(true);
+    try {
+      const res = await fetch("/api/email/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          recipientEmail: composeEmail,
+          recipientName: composeEmail.split("@")[0] || "Recipient",
+          subject: composeSubject,
+          body: composeBody,
+          category: "system",
+        }),
+      });
+      const data = await res.json();
+      if (data?.providerStatus) {
+        setProviderStatus({
+          mode: data.providerStatus.mode,
+          liveDeliveryEnabled: Boolean(data.providerStatus.liveDeliveryEnabled),
+          provider: data.providerStatus.provider,
+          fromAddress: data.providerStatus.fromAddress,
+        });
+      }
+      if (data?.log && onAddLog) {
+        onAddLog(data.log);
+      }
+      if (res.ok && data?.success) {
+        setSendFeedback({ ok: true, text: data.deliveryNote || "Email dispatched." });
+        if (data.deliveryStatus !== "queued_local_log") {
+          setComposeEmail("");
+        }
+      } else {
+        setSendFeedback({ ok: false, text: data?.error || data?.deliveryNote || "Could not send email." });
+      }
+    } catch {
+      setSendFeedback({ ok: false, text: "Network error reaching /api/email/send." });
+    } finally {
+      setSendingEmail(false);
+    }
+  };
 
   // Filter logs based on category and search query
   const filteredLogs = useMemo(() => {
@@ -137,41 +212,99 @@ export default function EmailSimulator({
       {/* Simulator Header */}
       <div className="p-5 border-b border-slate-800 bg-slate-950 flex justify-between items-center shrink-0">
         <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="p-1 px-2.5 rounded-full bg-amber-500/20 text-amber-400 text-[10px] font-bold uppercase tracking-wider font-mono border border-amber-500/30">
-              SMTP Relay Core
+          <div className="flex items-center gap-2 text-[11px] text-slate-400">
+            <span className={providerStatus?.liveDeliveryEnabled ? "text-emerald-400 font-semibold" : "text-amber-300 font-semibold"}>
+              {providerStatus?.liveDeliveryEnabled ? providerStatus.provider : "Relay Ready (Log-Only Mode)"}
             </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" title="Relay Service Active" />
-            <span className="text-[10px] font-mono text-emerald-400 font-bold">PORT 587 TLS</span>
+            <span className="text-slate-600" aria-hidden="true">/</span>
+            <span className="tabular-nums">{logs.length} logged</span>
           </div>
           <h3 className="text-base font-bold font-display text-white flex items-center gap-2 pt-0.5">
-            <Mail className="w-5 h-5 text-amber-500" /> Platform Email Log Simulator
+            <Mail className="w-5 h-5 text-amber-500" /> Transactional Email Relay Console
           </h3>
         </div>
         <button
           onClick={onClose}
           className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
-          title="Close Simulator Panel"
+          title="Close Email Relay Panel"
         >
           <X className="w-5 h-5" />
         </button>
       </div>
 
-      {/* Simulator Explainer Banner */}
-      <div className="p-3.5 bg-slate-950/60 border-b border-slate-800 text-xs text-slate-300 shrink-0 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex gap-2 items-center font-bold text-amber-300 text-xs">
-            <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
-            <span>Real-Time Dispatch Tracker</span>
-          </div>
+      {/* Live Email Dispatch & Status Panel */}
+      <div className="p-3.5 bg-slate-950/60 border-b border-slate-800 text-xs text-slate-300 shrink-0 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCompose((prev) => !prev)}
+            className="text-xs font-bold text-amber-300 hover:text-amber-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5 shrink-0" />
+            <span>{showCompose ? "Hide Compose & Send" : "Compose & Send Email"}</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowSimulateActions(!showSimulateActions)}
-            className="text-[10px] font-bold text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
+            className="text-[10px] font-bold text-slate-400 hover:text-white cursor-pointer"
           >
-            <span>{showSimulateActions ? "Hide Test Buttons" : "Show Test Buttons"}</span>
+            <span>{showSimulateActions ? "Hide Sample Logs" : "Sample Logs"}</span>
           </button>
         </div>
+
+        {!providerStatus?.liveDeliveryEnabled && (
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            Server relay <span className="font-mono text-slate-300">/api/email/send</span> is active. Add <span className="font-mono text-amber-200">RESEND_API_KEY</span> or <span className="font-mono text-amber-200">EMAIL_WEBHOOK_URL</span> in AI Studio Settings &gt; Secrets to deliver directly to real inboxes.
+          </p>
+        )}
+
+        {showCompose && (
+          <form onSubmit={handleSendRealEmail} className="space-y-2 pt-1">
+            <input
+              type="email"
+              required
+              placeholder="Recipient email (e.g. name@example.com)"
+              value={composeEmail}
+              onChange={(e) => setComposeEmail(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg px-3 py-2 focus:border-amber-500 focus:outline-none"
+              id="email-compose-to-input"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Subject line"
+              value={composeSubject}
+              onChange={(e) => setComposeSubject(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg px-3 py-2 focus:border-amber-500 focus:outline-none"
+              id="email-compose-subject-input"
+            />
+            <textarea
+              required
+              rows={2}
+              placeholder="Message body..."
+              value={composeBody}
+              onChange={(e) => setComposeBody(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 text-slate-100 text-xs rounded-lg px-3 py-2 focus:border-amber-500 focus:outline-none resize-none"
+              id="email-compose-body-input"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="submit"
+                disabled={sendingEmail}
+                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                id="email-compose-send-btn"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{sendingEmail ? "Sending..." : providerStatus?.liveDeliveryEnabled ? "Send Live Email" : "Test Relay & Log"}</span>
+              </button>
+              {sendFeedback && (
+                <span className={`text-[11px] truncate ${sendFeedback.ok ? "text-emerald-400" : "text-rose-400"}`} title={sendFeedback.text}>
+                  {sendFeedback.text}
+                </span>
+              )}
+            </div>
+          </form>
+        )}
 
         <p className="text-[11px] text-slate-400 leading-relaxed">
           Tracks emails triggered when homeowners post jobs within a <strong>70-mile active radius</strong>, or when negotiations/bids are sent.

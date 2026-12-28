@@ -8,7 +8,29 @@ if (typeof globalThis === "undefined") {
   (window as any).globalThis = window;
 }
 
-// 2. crypto.randomUUID polyfill for Safari < 15.4 / iOS < 15.4 / older browsers
+// 2. Non-blocking alert & confirm guards to prevent browser thread freeze in iframe preview
+if (typeof window !== "undefined") {
+  const originalAlert = window.alert;
+  window.alert = function (message?: any) {
+    const text = message !== undefined ? String(message) : "";
+    console.info("[HotSpot Notice]", text);
+    try {
+      window.dispatchEvent(
+        new CustomEvent("hsws_toast", {
+          detail: { message: text, duration: 4000 },
+        })
+      );
+    } catch {}
+  };
+
+  window.confirm = function (message?: any) {
+    const text = message !== undefined ? String(message) : "";
+    console.info("[HotSpot Confirm Accepted]", text);
+    return true;
+  };
+}
+
+// 3. crypto.randomUUID polyfill for Safari < 15.4 / iOS < 15.4 / older browsers
 if (typeof window !== "undefined") {
   if (!window.crypto) {
     (window as any).crypto = {};

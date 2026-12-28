@@ -1,0 +1,32 @@
+# Hot Spot Workshop - Robots Directive
+# Allow all search engine crawlers to discover and index all platform features
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /?view=owner_private_raw
+
+# Dedicated Crawlers
+User-agent: Googlebot
+Allow: /
+
+User-agent: Googlebot-Image
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: DuckDuckBot
+Allow: /
+
+User-agent: Slurp
+Allow: /
+
+User-agent: Baiduspider
+Allow: /
+
+User-agent: YandexBot
+Allow: /
+
+# Sitemap Index
+Sitemap: https://ais-pre-yaiifluez2zxlko2ms2xjf-162874424125.us-west1.run.app/sitemap.xml
+Host: ais-pre-yaiifluez2zxlko2ms2xjf-162874424125.us-west1.run.app

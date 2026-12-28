@@ -1,0 +1,524 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'willernicholas9@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Connection check document (read-only ping)
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Server-controlled admin marker docs
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list, write: if false;
+    }
+
+    // Entity validation helpers
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'phone', 'address', 'city', 'state', 'zipCode', 'role', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 250))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 100))
+        && (!('state' in data) || (data.state is string && data.state.size() <= 32))
+        && (!('zipCode' in data) || (data.zipCode is string && data.zipCode.size() <= 16))
+        && data.role in ['customer', 'contractor', 'owner']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContractor(data, contractorId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'fullName', 'city', 'state', 'zipCode', 'trades', 'verifiedProBadge', 'availableNow', 'completedProjectsCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'fullName', 'company', 'avatarUrl', 'city', 'state', 'zipCode', 'trades', 'verifiedProBadge', 'availableNow', 'completedProjectsCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == contractorId
+        && isValidId(data.ownerUid)
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && (!('company' in data) || (data.company is string && data.company.size() <= 160))
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1000))
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 100
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 32
+        && data.zipCode is string && data.zipCode.size() >= 3 && data.zipCode.size() <= 16
+        && data.trades is list && data.trades.size() >= 1 && data.trades.size() <= 15
+        && data.trades[0] is string && data.trades[0].size() >= 1 && data.trades[0].size() <= 80
+        && data.verifiedProBadge is bool
+        && data.availableNow is bool
+        && data.completedProjectsCount is number && data.completedProjectsCount >= 0 && data.completedProjectsCount <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, projectId) {
+      return data.keys().hasAll([
+          'id', 'customerUid', 'customerFirstName', 'title', 'description', 'type', 'budget', 'city', 'state', 'zipCode', 'status', 'agreedByCustomer', 'agreedByContractor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerUid', 'customerFirstName', 'title', 'description', 'type', 'budget', 'city', 'state', 'zipCode', 'status', 'acceptedContractorUid', 'agreedByCustomer', 'agreedByContractor', 'serviceFeeCharge', 'isEmergency', 'isBoosted', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == projectId
+        && isValidId(data.customerUid)
+        && data.customerFirstName is string && data.customerFirstName.size() >= 1 && data.customerFirstName.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
+        && data.description is string && data.description.size() >= 3 && data.description.size() <= 5000
+        && data.type in ['home', 'business']
+        && data.budget is number && data.budget >= 0 && data.budget <= 10000000
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 100
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 32
+        && data.zipCode is string && data.zipCode.size() >= 3 && data.zipCode.size() <= 16
+        && data.status in ['open', 'bid_placed', 'accepted', 'completed']
+        && (!('acceptedContractorUid' in data) || isValidId(data.acceptedContractorUid))
+        && data.agreedByCustomer is bool
+        && data.agreedByContractor is bool
+        && (!('serviceFeeCharge' in data) || (data.serviceFeeCharge is number && data.serviceFeeCharge >= 0 && data.serviceFeeCharge <= 5000))
+        && (!('isEmergency' in data) || data.isEmergency is bool)
+        && (!('isBoosted' in data) || data.isBoosted is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateContact(data, projectId) {
+      return data.keys().hasAll(['projectId', 'customerUid', 'customerAddress', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'projectId', 'customerUid', 'customerLastName', 'customerPhone', 'customerAddress', 'customerEmail', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && isValidId(data.customerUid)
+        && (!('customerLastName' in data) || (data.customerLastName is string && data.customerLastName.size() <= 80))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32))
+        && data.customerAddress is string && data.customerAddress.size() <= 250
+        && (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 200))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBid(data, projectId, bidId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'projectOwnerUid', 'contractorUid', 'contractorName', 'amount', 'message', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'projectOwnerUid', 'contractorUid', 'contractorName', 'contractorCompany', 'amount', 'message', 'completionDays', 'materialsIncluded', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == bidId
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && isValidId(data.projectOwnerUid)
+        && isValidId(data.contractorUid)
+        && data.contractorName is string && data.contractorName.size() >= 1 && data.contractorName.size() <= 120
+        && (!('contractorCompany' in data) || (data.contractorCompany is string && data.contractorCompany.size() <= 160))
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && (!('completionDays' in data) || (data.completionDays is number && data.completionDays >= 1 && data.completionDays <= 3650))
+        && (!('materialsIncluded' in data) || data.materialsIncluded is bool)
+        && data.status in ['pending', 'counter_by_customer', 'counter_by_contractor', 'accepted', 'declined']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilestone(data, projectId, milestoneId) {
+      return data.keys().hasAll([
+          'id', 'projectId', 'projectOwnerUid', 'title', 'description', 'percentage', 'amount', 'order', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'projectId', 'projectOwnerUid', 'contractorUid', 'title', 'description', 'percentage', 'amount', 'order', 'status',
+          'proofPhotoUrl', 'contractorNotes', 'submittedAt', 'releasedAt',
+          'contractorSignedOff', 'contractorSignedOffBy', 'contractorSignedOffAt',
+          'homeownerSignedOff', 'homeownerSignedOffBy', 'homeownerSignedOffAt',
+          'revisionNotes', 'revisionRequestedBy', 'revisionRequestedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == milestoneId
+        && isValidId(data.projectId)
+        && data.projectId == projectId
+        && isValidId(data.projectOwnerUid)
+        && (!('contractorUid' in data) || isValidId(data.contractorUid))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.description is string && data.description.size() <= 1500
+        && data.percentage is number && data.percentage >= 1 && data.percentage <= 100
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+        && data.order is number && data.order >= 0 && data.order <= 100
+        && data.status in ['pending', 'in_progress', 'submitted', 'approved_released', 'disputed']
+        && (!('proofPhotoUrl' in data) || (data.proofPhotoUrl is string && data.proofPhotoUrl.size() <= 1000))
+        && (!('contractorNotes' in data) || (data.contractorNotes is string && data.contractorNotes.size() <= 2000))
+        && (!('submittedAt' in data) || (data.submittedAt is string && data.submittedAt.size() <= 64))
+        && (!('releasedAt' in data) || (data.releasedAt is string && data.releasedAt.size() <= 64))
+        && (!('contractorSignedOff' in data) || data.contractorSignedOff is bool)
+        && (!('contractorSignedOffBy' in data) || (data.contractorSignedOffBy is string && data.contractorSignedOffBy.size() <= 120))
+        && (!('contractorSignedOffAt' in data) || (data.contractorSignedOffAt is string && data.contractorSignedOffAt.size() <= 64))
+        && (!('homeownerSignedOff' in data) || data.homeownerSignedOff is bool)
+        && (!('homeownerSignedOffBy' in data) || (data.homeownerSignedOffBy is string && data.homeownerSignedOffBy.size() <= 120))
+        && (!('homeownerSignedOffAt' in data) || (data.homeownerSignedOffAt is string && data.homeownerSignedOffAt.size() <= 64))
+        && (!('revisionNotes' in data) || (data.revisionNotes is string && data.revisionNotes.size() <= 2000))
+        && (!('revisionRequestedBy' in data) || (data.revisionRequestedBy is string && data.revisionRequestedBy.size() <= 120))
+        && (!('revisionRequestedAt' in data) || (data.revisionRequestedAt is string && data.revisionRequestedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 1. Private User Profiles (Strict PII Isolation: owner or admin only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() && existing().uid == request.auth.uid;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().role in ['customer', 'contractor'] || (incoming().role == 'owner' && request.auth.token.email == 'willernicholas9@gmail.com'));
+
+      allow update: if isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'address', 'city', 'state', 'zipCode', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. Public Contractor Directory (No PII stored here)
+    match /contractors/{contractorId} {
+      allow get: if isValidId(contractorId) && isSignedIn();
+      allow list: if isSignedIn() && existing().ownerUid is string;
+
+      allow create: if isValidId(contractorId)
+        && isVerifiedUser()
+        && isValidContractor(incoming(), contractorId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().verifiedProBadge == false || isAdmin());
+
+      allow update: if isValidId(contractorId)
+        && isValidContractor(incoming(), contractorId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(existing().ownerUid)
+            && incoming().verifiedProBadge == existing().verifiedProBadge
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'company', 'avatarUrl', 'city', 'state', 'zipCode', 'trades', 'availableNow', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(contractorId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    // 3. Projects Collection + Private Contact + Bids Subcollections
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn();
+      allow list: if isSignedIn() && existing().customerUid is string;
+
+      allow create: if isValidId(projectId)
+        && isVerifiedUser()
+        && isValidProject(incoming(), projectId)
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().agreedByCustomer == false
+        && incoming().agreedByContractor == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(projectId)
+        && isValidProject(incoming(), projectId)
+        && incoming().id == existing().id
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'completed' &&
+            (
+              (
+                isOwner(existing().customerUid)
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'title', 'description', 'budget', 'city', 'state', 'zipCode', 'status', 'acceptedContractorUid', 'agreedByCustomer', 'isEmergency', 'isBoosted', 'updatedAt'
+                ])
+              ) ||
+              (
+                isVerifiedUser()
+                && existing().status == 'open'
+                && incoming().status == 'bid_placed'
+                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) ||
+              (
+                isVerifiedUser()
+                && 'acceptedContractorUid' in existing()
+                && existing().acceptedContractorUid == request.auth.uid
+                && incoming().diff(existing()).affectedKeys().hasOnly(['agreedByContractor', 'status', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(projectId) && (isOwner(existing().customerUid) || isAdmin());
+
+      // Private Contact Details (Master Gate + Strict PII Isolation)
+      match /privateContact/{docId} {
+        allow get: if isValidId(projectId)
+          && isValidId(docId)
+          && docId == 'details'
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            isOwner(get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid) ||
+            (
+              isVerifiedUser() &&
+              'acceptedContractorUid' in get(/databases/$(database)/documents/projects/$(projectId)).data &&
+              get(/databases/$(database)/documents/projects/$(projectId)).data.acceptedContractorUid == request.auth.uid
+            )
+          );
+
+        allow list: if false;
+
+        allow create: if isValidId(projectId)
+          && isValidId(docId)
+          && docId == 'details'
+          && isVerifiedUser()
+          && isValidPrivateContact(incoming(), projectId)
+          && incoming().customerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid;
+
+        allow update: if isValidId(projectId)
+          && isValidId(docId)
+          && docId == 'details'
+          && isValidPrivateContact(incoming(), projectId)
+          && incoming().projectId == existing().projectId
+          && incoming().customerUid == existing().customerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid
+              && isOwner(existing().customerUid)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'customerLastName', 'customerPhone', 'customerAddress', 'customerEmail', 'updatedAt'
+              ])
+            )
+          );
+
+        allow delete: if isValidId(projectId) && isValidId(docId) && isAdmin();
+      }
+
+      // Bids Subcollection (Master Gate against parent project)
+      match /bids/{bidId} {
+        allow get: if isValidId(projectId)
+          && isValidId(bidId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            existing().contractorUid == request.auth.uid ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid
+          );
+
+        allow list: if isVerifiedUser() && (
+          existing().contractorUid == request.auth.uid ||
+          existing().projectOwnerUid == request.auth.uid
+        );
+
+        allow create: if isValidId(projectId)
+          && isValidId(bidId)
+          && isVerifiedUser()
+          && isValidBid(incoming(), projectId, bidId)
+          && incoming().contractorUid == request.auth.uid
+          && incoming().status == 'pending'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.status != 'completed'
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == incoming().projectOwnerUid;
+
+        allow update: if isValidId(projectId)
+          && isValidId(bidId)
+          && isValidBid(incoming(), projectId, bidId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().projectOwnerUid == existing().projectOwnerUid
+          && incoming().contractorUid == existing().contractorUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            (
+              existing().status != 'accepted' && existing().status != 'declined' &&
+              (
+                (
+                  isOwner(existing().contractorUid)
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'message', 'completionDays', 'materialsIncluded', 'status', 'updatedAt'])
+                ) ||
+                (
+                  get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid
+                  && isVerifiedUser()
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amount', 'updatedAt'])
+                )
+              )
+            )
+          );
+
+        allow delete: if isValidId(projectId) && isValidId(bidId) && (isOwner(existing().contractorUid) || isAdmin());
+      }
+
+      // Project Phase Milestones Subcollection (Dual Homeowner & Contractor Sign-Off)
+      match /milestones/{milestoneId} {
+        allow get: if isValidId(projectId)
+          && isValidId(milestoneId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid ||
+            (
+              'acceptedContractorUid' in get(/databases/$(database)/documents/projects/$(projectId)).data &&
+              get(/databases/$(database)/documents/projects/$(projectId)).data.acceptedContractorUid == request.auth.uid
+            )
+          );
+
+        allow list: if isVerifiedUser() && (
+          existing().projectOwnerUid == request.auth.uid ||
+          ('contractorUid' in existing() && existing().contractorUid == request.auth.uid)
+        );
+
+        allow create: if isValidId(projectId)
+          && isValidId(milestoneId)
+          && isVerifiedUser()
+          && isValidMilestone(incoming(), projectId, milestoneId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && incoming().projectOwnerUid == get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid ||
+            (
+              'acceptedContractorUid' in get(/databases/$(database)/documents/projects/$(projectId)).data &&
+              get(/databases/$(database)/documents/projects/$(projectId)).data.acceptedContractorUid == request.auth.uid &&
+              incoming().status in ['pending', 'in_progress', 'submitted'] &&
+              (!('homeownerSignedOff' in incoming()) || incoming().homeownerSignedOff == false)
+            )
+          );
+
+        allow update: if isValidId(projectId)
+          && isValidId(milestoneId)
+          && isVerifiedUser()
+          && isValidMilestone(incoming(), projectId, milestoneId)
+          && incoming().id == existing().id
+          && incoming().projectId == existing().projectId
+          && incoming().projectOwnerUid == existing().projectOwnerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isAdmin() ||
+            (
+              existing().status != 'approved_released' &&
+              (
+                (
+                  get(/databases/$(database)/documents/projects/$(projectId)).data.customerUid == request.auth.uid
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'title', 'description', 'percentage', 'amount', 'order', 'status',
+                    'releasedAt', 'homeownerSignedOff', 'homeownerSignedOffBy', 'homeownerSignedOffAt',
+                    'contractorSignedOff', 'revisionNotes', 'revisionRequestedBy', 'revisionRequestedAt',
+                    'contractorUid', 'updatedAt'
+                  ])
+                ) ||
+                (
+                  'acceptedContractorUid' in get(/databases/$(database)/documents/projects/$(projectId)).data
+                  && get(/databases/$(database)/documents/projects/$(projectId)).data.acceptedContractorUid == request.auth.uid
+                  && incoming().status in ['pending', 'in_progress', 'submitted', 'disputed']
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'status', 'proofPhotoUrl', 'contractorNotes', 'submittedAt',
+                    'contractorSignedOff', 'contractorSignedOffBy', 'contractorSignedOffAt',
+                    'contractorUid', 'updatedAt'
+                  ])
+                )
+              )
+            )
+          );
+
+        allow delete: if isValidId(projectId)
+          && isValidId(milestoneId)
+          && (
+            isAdmin() ||
+            (
+              isOwner(existing().projectOwnerUid) &&
+              existing().status != 'approved_released'
+            )
+          );
+      }
+    }
+  }
+}

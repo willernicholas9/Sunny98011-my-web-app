@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { ContractorUser, Review, BeforeAfterPair } from "../types";
-import { Star, ShieldAlert, BadgeCheck, MessageSquare, Plus, Check, FileDown, Printer, Download, X, Award, ShieldCheck, FileText, CheckCircle2, Sparkles, Pin } from "lucide-react";
+import { Star, ShieldAlert, BadgeCheck, MessageSquare, Plus, Check, FileDown, Printer, Download, X, Award, ShieldCheck, FileText, CheckCircle2, Sparkles, Pin, Scale } from "lucide-react";
 import ContractorPortfolioGallery from "./ContractorPortfolioGallery";
 import { monetizationService } from "../services/monetizationService";
+import { computeContractorTradeSkills } from "../utils/tradeSkillMetrics";
 
 interface ContractorProfileCardProps {
   key?: string | number;
@@ -12,6 +13,9 @@ interface ContractorProfileCardProps {
   onToggleAvailability?: (contractorId: string) => void;
   onStartChat?: (recipientId: string, recipientName: string, recipientRole: "customer" | "contractor") => void;
   onUpdatePortfolio?: (contractorId: string, beforeAfterPairs: BeforeAfterPair[], portfolioPhotos: string[]) => void;
+  isSelectedForCompare?: boolean;
+  onToggleCompare?: (contractorId: string) => void;
+  compareDisabled?: boolean;
 }
 
 function ContractorProfileCardComponent({
@@ -21,12 +25,16 @@ function ContractorProfileCardComponent({
   onToggleAvailability,
   onStartChat,
   onUpdatePortfolio,
+  isSelectedForCompare = false,
+  onToggleCompare,
+  compareDisabled = false,
 }: ContractorProfileCardProps) {
   const [showReviewForm, setShowReviewForm] = useState(false);
   const [comment, setComment] = useState("");
   const [rating, setRating] = useState(5);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [showExportModal, setShowExportModal] = useState(false);
+  const tradeSkills = computeContractorTradeSkills(contractor);
 
   const averageRating = contractor.reviews.length > 0
     ? (contractor.reviews.reduce((sum, r) => sum + r.rating, 0) / contractor.reviews.length).toFixed(1)
@@ -376,9 +384,8 @@ function ContractorProfileCardComponent({
                 <h3 className="font-display text-base font-bold text-zinc-900 leading-none">
                   {contractor.fullName}
                 </h3>
-                <span className="inline-flex items-center gap-1 text-[9px] bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded-full shadow-2xs border border-amber-300">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  <span>98% Smart Match</span>
+                <span className="text-[11px] font-semibold text-zinc-500 tabular-nums">
+                  {tradeSkills.tier} / {tradeSkills.overallScore}/100
                 </span>
                 {contractor.availableNow ? (
                   <button
@@ -427,8 +434,8 @@ function ContractorProfileCardComponent({
                   </button>
                 ) : null}
                 {typeof window !== "undefined" && Boolean(localStorage.getItem(`hsws_spotlight_contractor_${contractor.id}`)) && (
-                  <span className="inline-flex items-center gap-1 text-[9px] bg-fuchsia-100 text-fuchsia-900 font-extrabold px-2 py-0.5 border border-fuchsia-300 rounded-full shadow-2xs animate-pulse" title="City Hub Top Spotlight Pin active">
-                    <Pin className="w-2.5 h-2.5 text-fuchsia-600" /> City Spotlight Pro
+                  <span className="inline-flex items-center gap-1 text-[10px] text-fuchsia-800 font-semibold" title="City Hub Top Spotlight Pin active">
+                    <Pin className="w-3 h-3 text-fuchsia-600" /> City Spotlight Pro
                   </span>
                 )}
               </div>
@@ -445,29 +452,113 @@ function ContractorProfileCardComponent({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowExportModal(true)}
-            className="shrink-0 bg-blue-50 hover:bg-blue-100/80 text-blue-900 border border-blue-200 font-bold px-3 py-1.5 rounded-xl text-[11px] flex items-center gap-1.5 transition shadow-2xs cursor-pointer hover:border-blue-300 self-start sm:self-auto"
-            title="Generate printable PDF profile with qualifications and reviews"
-            id={`export-pdf-btn-${contractor.id}`}
-          >
-            <FileDown className="w-3.5 h-3.5 text-red-600" />
-            <span>Export to PDF</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+            {onToggleCompare && (
+              <button
+                type="button"
+                onClick={() => onToggleCompare(contractor.id)}
+                disabled={!isSelectedForCompare && compareDisabled}
+                className={`px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap border ${
+                  isSelectedForCompare
+                    ? "bg-zinc-900 text-white border-zinc-900"
+                    : "bg-white hover:bg-zinc-50 text-zinc-700 border-zinc-200 disabled:opacity-45 disabled:cursor-not-allowed"
+                }`}
+                title={
+                  !isSelectedForCompare && compareDisabled
+                    ? "Maximum 3 contractors can be compared at once"
+                    : "Add to side-by-side contractor comparison"
+                }
+                id={`compare-contractor-btn-${contractor.id}`}
+              >
+                <Scale className="w-3.5 h-3.5 shrink-0" />
+                <span>{isSelectedForCompare ? "Comparing" : "Compare"}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowExportModal(true)}
+              className="shrink-0 bg-blue-50 hover:bg-blue-100/80 text-blue-900 border border-blue-200 font-bold px-3 py-1.5 rounded-xl text-[11px] flex items-center gap-1.5 transition shadow-2xs cursor-pointer hover:border-blue-300 whitespace-nowrap"
+              title="Generate printable PDF profile with qualifications and reviews"
+              id={`export-pdf-btn-${contractor.id}`}
+            >
+              <FileDown className="w-3.5 h-3.5 text-red-600" />
+              <span>Export to PDF</span>
+            </button>
+          </div>
         </div>
 
         {/* Subscription Status & Trade badges */}
         <div className="mt-4">
           <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest mb-1.5">Trade Specialties</div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-x-2 gap-y-1 text-xs text-zinc-700">
             {contractor.trades.map((trade, idx) => (
-              <span
-                key={idx}
-                className="text-[11px] font-medium bg-zinc-100 hover:bg-zinc-200 text-zinc-700 px-2 py-0.5 rounded-md border border-zinc-200 transition-colors"
-              >
-                🛠️ {trade}
+              <span key={idx} className="font-medium">
+                {idx > 0 && <span className="text-zinc-300 mr-2" aria-hidden="true">·</span>}
+                {trade}
               </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Verified Trade Skill Dashboard */}
+        <div
+          className="mt-4 pt-3.5 border-t border-zinc-100 space-y-3"
+          id={`trade-skill-dashboard-${contractor.id}`}
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-zinc-900">Verified Trade Skill</div>
+              <p className="text-[11px] text-zinc-500 mt-0.5 tabular-nums">
+                {tradeSkills.tier}
+                <span className="mx-1.5 text-zinc-300" aria-hidden="true">/</span>
+                {tradeSkills.completedProjects} completed job{tradeSkills.completedProjects === 1 ? "" : "s"}
+              </p>
+            </div>
+            <div className="text-right tabular-nums shrink-0">
+              <span className="font-mono text-lg font-bold text-zinc-900 leading-none">
+                {tradeSkills.overallScore}
+              </span>
+              <span className="text-[11px] text-zinc-400 font-medium">/100</span>
+            </div>
+          </div>
+
+          <div
+            className="h-2 w-full bg-zinc-100 rounded-full overflow-hidden"
+            role="progressbar"
+            aria-valuenow={tradeSkills.overallScore}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={`${contractor.fullName} verified trade skill score`}
+          >
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                tradeSkills.overallScore >= 85
+                  ? "bg-emerald-600"
+                  : tradeSkills.overallScore >= 68
+                  ? "bg-amber-600"
+                  : "bg-zinc-700"
+              }`}
+              style={{ width: `${tradeSkills.overallScore}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-0.5">
+            {tradeSkills.metrics.map((metric) => (
+              <div key={metric.id} className="space-y-1 min-w-0">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-medium text-zinc-600 truncate">{metric.label}</span>
+                  <span className="font-mono font-semibold text-zinc-900 tabular-nums shrink-0">
+                    {metric.score}%
+                  </span>
+                </div>
+                <div className="h-1.5 w-full bg-zinc-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-zinc-800 rounded-full transition-all duration-300"
+                    style={{ width: `${metric.score}%` }}
+                  />
+                </div>
+                <p className="text-[10px] text-zinc-400 tabular-nums truncate">{metric.detail}</p>
+              </div>
             ))}
           </div>
         </div>

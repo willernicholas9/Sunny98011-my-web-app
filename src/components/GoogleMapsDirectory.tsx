@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { findCity } from "../data/cities";
 import { INITIAL_CONTRACTORS } from "../data/mockData";
+import { getPinnedLocations, SAVED_LOCATIONS_EVENT, PinnedLocationRecord } from "../utils/savedLocations";
 
 interface GoogleMapsDirectoryProps {
   projects: Project[];
@@ -32,8 +33,11 @@ interface GoogleMapsDirectoryProps {
   contractors?: ContractorUser[];
   currentCityName?: string;
   allCities: CityData[];
+  initialSelectedProjectId?: string | null;
   onClose: () => void;
   onSelectProject: (projectId: string) => void;
+  onSelectProjectCluster?: (projectIds: string[], label: string) => void;
+  onSelectContractor?: (contractorIds: string[], label: string) => void;
 }
 
 export interface ProjectCluster {
@@ -93,13 +97,21 @@ export default function GoogleMapsDirectory({
   contractors = INITIAL_CONTRACTORS,
   currentCityName = "Austin",
   allCities,
+  initialSelectedProjectId = null,
   onClose,
   onSelectProject,
+  onSelectProjectCluster,
+  onSelectContractor,
 }: GoogleMapsDirectoryProps) {
   // Existing project filtering state
   const [filterType, setFilterType] = useState<"all" | "bidding" | "ongoing">("all");
   const [budgetFilter, setBudgetFilter] = useState<"all" | "under_500" | "500_to_1000" | "1000_to_5000" | "5000_plus">("all");
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(initialSelectedProjectId);
+  const [selectedContractorId, setSelectedContractorId] = useState<string | null>(null);
+  const [activeFeedFilterNotice, setActiveFeedFilterNotice] = useState<{
+    type: "project" | "contractor";
+    label: string;
+  } | null>(null);
   const [activeClusterDetailId, setActiveClusterDetailId] = useState<string | null>(null);
   const [clusterGrouping, setClusterGrouping] = useState<"city" | "zip">("city");
   const [enableClustering, setEnableClustering] = useState<boolean>(true);
@@ -122,6 +134,20 @@ export default function GoogleMapsDirectory({
   const [viewScope, setViewScope] = useState<"active_city" | "regional">("active_city");
   const [selectedHeatmapClusterId, setSelectedHeatmapClusterId] = useState<string | null>(null);
   const [showHeatmapControlMenu, setShowHeatmapControlMenu] = useState<boolean>(false);
+
+  // CUSTOM "MY SAVED LOCATIONS" MAP LAYER STATE
+  const [showSavedLocationsLayer, setShowSavedLocationsLayer] = useState<boolean>(true);
+  const [savedLocations, setSavedLocations] = useState<PinnedLocationRecord[]>(() => getPinnedLocations());
+
+  useEffect(() => {
+    const handleSavedLocationsChange = () => {
+      setSavedLocations(getPinnedLocations());
+    };
+    window.addEventListener(SAVED_LOCATIONS_EVENT, handleSavedLocationsChange);
+    return () => {
+      window.removeEventListener(SAVED_LOCATIONS_EVENT, handleSavedLocationsChange);
+    };
+  }, []);
 
   // Active City Data
   const activeCityData = useMemo(() => {
@@ -908,6 +934,24 @@ export default function GoogleMapsDirectory({
                 )}
               </button>
 
+              {/* My Saved Locations Layer Quick Toggle */}
+              <button
+                onClick={() => setShowSavedLocationsLayer(!showSavedLocationsLayer)}
+                className={`px-2.5 py-1 rounded-xl shadow-md text-[10px] font-black flex items-center gap-1.5 transition cursor-pointer border ${
+                  showSavedLocationsLayer
+                    ? "bg-amber-400 text-zinc-950 border-amber-500 shadow-amber-400/20"
+                    : "bg-white/90 backdrop-blur-md text-zinc-700 border-zinc-200 hover:bg-zinc-50"
+                }`}
+                title="Toggle 'My Saved Locations' Custom Map Layer"
+                id="saved-locations-layer-toggle"
+              >
+                <MapPin className={`w-3.5 h-3.5 ${showSavedLocationsLayer ? "fill-zinc-950 text-zinc-950" : "text-amber-600"}`} />
+                <span>Saved Pins: {showSavedLocationsLayer ? "ON" : "OFF"}</span>
+                <span className={`text-[9px] px-1.5 py-0.2 rounded-full font-mono ${showSavedLocationsLayer ? "bg-amber-500 text-zinc-950 font-black" : "bg-zinc-100 text-zinc-600"}`}>
+                  {savedLocations.length}
+                </span>
+              </button>
+
               {/* Cluster Mode Toggle Badge */}
               <button
                 onClick={() => setEnableClustering(!enableClustering)}
@@ -942,6 +986,25 @@ export default function GoogleMapsDirectory({
                     title="Clear budget filter"
                   >
                     <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              )}
+
+              {activeFeedFilterNotice && (
+                <div
+                  className="bg-zinc-950/95 text-white px-3 py-1 rounded-xl shadow-lg border border-amber-400/50 text-[10px] font-bold flex items-center gap-2 animate-in fade-in duration-150"
+                  data-testid="map-feed-filter-notice"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate max-w-[190px]">
+                    Feed filtered: <strong className="text-amber-300">{activeFeedFilterNotice.label}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="bg-amber-400 hover:bg-amber-300 text-zinc-950 font-black px-2 py-0.5 rounded-md transition cursor-pointer shrink-0"
+                  >
+                    View Feed
                   </button>
                 </div>
               )}
@@ -1103,6 +1166,16 @@ export default function GoogleMapsDirectory({
                           setSelectedHeatmapClusterId(cluster.id);
                           setActiveClusterDetailId(null);
                           setSelectedProjectId(null);
+                          const cIds = cluster.contractors.map((c) => c.id);
+                          const label =
+                            cluster.contractors.length === 1
+                              ? cluster.contractors[0].company || cluster.contractors[0].fullName
+                              : `${cluster.neighborhood} (${cluster.contractors.length} Pros)`;
+                          setSelectedContractorId(cIds.length === 1 ? cIds[0] : null);
+                          setActiveFeedFilterNotice({ type: "contractor", label });
+                          if (onSelectContractor) {
+                            onSelectContractor(cIds, label);
+                          }
                         }}
                         className={`relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-2xl shadow-xl transition-all duration-200 cursor-pointer transform group-hover:scale-110 ${
                           isSelected
@@ -1136,6 +1209,64 @@ export default function GoogleMapsDirectory({
                   </div>
                 );
               })}
+
+              {/* INDIVIDUAL CONTRACTOR MARKERS (shown when heatmap overlay is toggled off) */}
+              {!showHeatmap && contractorHeatmapClusters.flatMap((cluster) =>
+                cluster.contractors.map((contractor, idx) => {
+                  const spreadOffsetLat = (idx % 3 - 1) * 0.012;
+                  const spreadOffsetLng = (Math.floor(idx / 3) % 3 - 1) * 0.014;
+                  const coords = getCoordinates(cluster.lat + spreadOffsetLat, cluster.lng + spreadOffsetLng);
+                  const isContractorSelected = selectedContractorId === contractor.id;
+                  const displayName = contractor.company || contractor.fullName;
+
+                  return (
+                    <div
+                      key={`contractor-pin-${contractor.id}`}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-300"
+                      style={{
+                        left: `${coords.x}%`,
+                        top: `${coords.y}%`,
+                        zIndex: isContractorSelected ? 47 : 24,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        id={`contractor-marker-${contractor.id}`}
+                        data-testid={`contractor-marker-${contractor.id}`}
+                        onClick={() => {
+                          setSelectedContractorId(contractor.id);
+                          setSelectedHeatmapClusterId(cluster.id);
+                          setSelectedProjectId(null);
+                          setActiveClusterDetailId(null);
+                          setActiveFeedFilterNotice({ type: "contractor", label: displayName });
+                          if (onSelectContractor) {
+                            onSelectContractor([contractor.id], displayName);
+                          }
+                        }}
+                        className={`group relative flex flex-col items-center cursor-pointer transition-transform duration-200 hover:scale-110 ${
+                          isContractorSelected ? "scale-110" : ""
+                        }`}
+                        title={`${displayName} • ${contractor.avgRating}★ (${contractor.trades?.slice(0, 2).join(", ")})`}
+                      >
+                        <div className={`p-2 rounded-full border-2 shadow-lg flex items-center justify-center transition ${
+                          isContractorSelected
+                            ? "bg-emerald-600 border-white text-white ring-4 ring-emerald-400/40"
+                            : "bg-zinc-900 border-emerald-400 text-emerald-300 hover:bg-emerald-700 hover:text-white"
+                        }`}>
+                          <UserCheck className="w-3.5 h-3.5" />
+                        </div>
+                        <span className={`mt-1 text-[9px] font-black px-1.5 py-0.5 rounded-md shadow-sm border whitespace-nowrap ${
+                          isContractorSelected
+                            ? "bg-emerald-700 border-emerald-300 text-white"
+                            : "bg-white/95 border-zinc-200 text-zinc-800"
+                        }`}>
+                          {displayName} • {contractor.avgRating}★
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
 
               {/* Dynamic Plotted Project Cluster Markers */}
               {clusters.map((cluster) => {
@@ -1215,6 +1346,17 @@ export default function GoogleMapsDirectory({
                             setActiveClusterDetailId(cluster.id);
                             setSelectedProjectId(null);
                             setSelectedHeatmapClusterId(null);
+                            setSelectedContractorId(null);
+                            const clusterLabel = `${cluster.city}, ${cluster.state} (${cluster.projects.length} Jobs)`;
+                            setActiveFeedFilterNotice({ type: "project", label: clusterLabel });
+                            if (onSelectProjectCluster) {
+                              onSelectProjectCluster(
+                                cluster.projects.map((p) => p.id),
+                                clusterLabel
+                              );
+                            } else if (cluster.projects[0]) {
+                              onSelectProject(cluster.projects[0].id);
+                            }
                           }}
                           className="relative flex flex-col items-center cursor-pointer transition-transform duration-200 transform group-hover:scale-110"
                         >
@@ -1305,6 +1447,9 @@ export default function GoogleMapsDirectory({
                                 setSelectedProjectId(singleProj.id);
                                 setActiveClusterDetailId(null);
                                 setSelectedHeatmapClusterId(null);
+                                setSelectedContractorId(null);
+                                setActiveFeedFilterNotice({ type: "project", label: singleProj.title });
+                                onSelectProject(singleProj.id);
                               }}
                               className="group relative flex flex-col items-center cursor-pointer"
                               title={`${singleProj.title} • Budget: $${singleProj.budget.toLocaleString()}`}
@@ -1337,6 +1482,63 @@ export default function GoogleMapsDirectory({
                         );
                       })()
                     )}
+                  </div>
+                );
+              })}
+
+              {/* ============================================================== */}
+              {/* MY SAVED LOCATIONS CUSTOM MAP LAYER PINS                      */}
+              {/* ============================================================== */}
+              {showSavedLocationsLayer && savedLocations.map((loc) => {
+                const coords = getCoordinates(loc.lat, loc.lng);
+                const isSelected = selectedProjectId === loc.projectId;
+
+                return (
+                  <div
+                    key={`saved-loc-${loc.projectId}`}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 transition-all duration-300 pointer-events-auto"
+                    style={{
+                      left: `${coords.x}%`,
+                      top: `${coords.y}%`,
+                      zIndex: isSelected ? 48 : 36,
+                    }}
+                  >
+                    <div className="relative group">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedProjectId(loc.projectId);
+                          setActiveClusterDetailId(null);
+                          setSelectedHeatmapClusterId(null);
+                          setSelectedContractorId(null);
+                          setActiveFeedFilterNotice({ type: "project", label: loc.title });
+                          onSelectProject(loc.projectId);
+                        }}
+                        className={`relative flex flex-col items-center cursor-pointer transition transform group-hover:scale-115 active:scale-95 ${
+                          isSelected ? "scale-115" : ""
+                        }`}
+                        title={`★ Saved Location: ${loc.title} (${loc.city}, ${loc.state}) - Click to inspect`}
+                        id={`saved-loc-pin-${loc.projectId}`}
+                      >
+                        {/* Golden ping radar halo */}
+                        <span className="absolute -inset-2.5 rounded-full bg-amber-400/40 animate-ping pointer-events-none" />
+
+                        {/* Distinctive Golden Pin Badge */}
+                        <div className={`p-2 rounded-2xl shadow-xl border-2 flex items-center justify-center transition-all ${
+                          isSelected
+                            ? "bg-amber-400 border-white text-zinc-950 ring-4 ring-amber-400/60 scale-110"
+                            : "bg-gradient-to-tr from-amber-500 to-amber-300 border-white text-zinc-950 hover:bg-amber-400 shadow-amber-500/40"
+                        }`}>
+                          <MapPin className="w-4 h-4 fill-zinc-950 text-zinc-950" />
+                        </div>
+
+                        {/* Location Tag with ★ Saved indicator */}
+                        <div className="mt-1 flex items-center gap-1 bg-zinc-950/95 text-amber-300 text-[9px] font-black px-2 py-0.5 rounded-full shadow-lg border border-amber-400/50 whitespace-nowrap">
+                          <span>★ SAVED</span>
+                          <span className="text-white">${loc.budget?.toLocaleString?.() || loc.budget}</span>
+                        </div>
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1473,12 +1675,19 @@ export default function GoogleMapsDirectory({
                             <span>Contact Pro</span>
                           </a>
                           <button
+                            type="button"
                             onClick={() => {
+                              const label = contractor.company || contractor.fullName;
+                              setSelectedContractorId(contractor.id);
+                              setActiveFeedFilterNotice({ type: "contractor", label });
+                              if (onSelectContractor) {
+                                onSelectContractor([contractor.id], label);
+                              }
                               onClose();
                             }}
                             className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-1.5 text-[10px] rounded-xl text-center transition shadow-3xs cursor-pointer"
                           >
-                            Invite to Job
+                            Filter &amp; View Pro
                           </button>
                         </div>
                       </div>
@@ -1576,17 +1785,21 @@ export default function GoogleMapsDirectory({
 
                           <div className="flex gap-2 pt-1">
                             <button
-                              onClick={() => setSelectedProjectId(proj.id)}
-                              className="flex-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold py-1 text-[10px] rounded-xl text-center transition"
+                              onClick={() => {
+                                setSelectedProjectId(proj.id);
+                                setActiveFeedFilterNotice({ type: "project", label: proj.title });
+                                onSelectProject(proj.id);
+                              }}
+                              className="flex-1 bg-zinc-100 hover:bg-zinc-200 text-zinc-800 font-bold py-1 text-[10px] rounded-xl text-center transition cursor-pointer"
                             >
-                              Inspect Details
+                              Inspect &amp; Filter
                             </button>
                             <button
                               onClick={() => {
                                 onSelectProject(proj.id);
                                 onClose();
                               }}
-                              className="flex-1 bg-amber-600 hover:bg-amber-700 text-white font-bold py-1 text-[10px] rounded-xl text-center transition shadow-3xs"
+                              className="flex-1 bg-amber-600 hover:bg-amber-700 text-white font-bold py-1 text-[10px] rounded-xl text-center transition shadow-3xs cursor-pointer"
                             >
                               Open Job
                             </button>
@@ -1721,6 +1934,12 @@ export default function GoogleMapsDirectory({
                   <span className="w-2.5 h-2.5 rounded-md bg-gradient-to-r from-amber-500 to-sky-500"></span>
                   <span>Job Cluster</span>
                 </span>
+                {showSavedLocationsLayer && savedLocations.length > 0 && (
+                  <span className="flex items-center gap-1 text-amber-300 font-bold">
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-1 ring-white"></span>
+                    <span>★ My Saved ({savedLocations.length})</span>
+                  </span>
+                )}
               </div>
             </div>
 

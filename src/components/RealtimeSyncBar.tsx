@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { realtimeSync, SyncStatus, SyncActivityEvent } from "../services/realtimeSync";
 import { persistenceCheck } from "../services/persistenceCheck";
 import { PersistenceState } from "../types/persistenceTypes";
-import { Wifi, WifiOff, Smartphone, Globe, RefreshCw, Send, CheckCircle2, Sparkles, Activity, Layers, QrCode, ExternalLink, X, ShieldCheck, ArrowRight, Zap, CloudUpload } from "lucide-react";
+import { Wifi, WifiOff, Smartphone, Globe, RefreshCw, Send, CheckCircle2, Sparkles, Activity, Layers, QrCode, ExternalLink, X, ShieldCheck, ArrowRight, Zap, CloudUpload, Bot } from "lucide-react";
 
 interface RealtimeSyncBarProps {
   currentCityName?: string;

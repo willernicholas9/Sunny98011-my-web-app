@@ -23,6 +23,7 @@ import {
   Send,
   Sparkles
 } from "lucide-react";
+import RevenueTrendsChart from "./RevenueTrendsChart";
 
 interface StripeHubProps {
   currentUser: any;
@@ -760,6 +761,15 @@ export default function StripeHub({
           </form>
         </div>
       )}
+
+      {/* ======================================================== */}
+      {/*        REVENUE TRENDS & BID COMPLETION RATE CHART       */}
+      {/* ======================================================== */}
+      <RevenueTrendsChart
+        currentUser={currentUser}
+        projects={projects}
+        bids={bids}
+      />
 
       {/* ======================================================== */}
       {/*             SMART ITEMIZED INVOICE GENERATOR            */}

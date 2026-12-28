@@ -52,7 +52,7 @@ export default function MonetizationHub({
   onUpdateContractor,
   onTriggerEmailLog
 }: MonetizationHubProps) {
-  const [activeSubTab, setActiveSubTab] = useState<"contractor_plans" | "job_boosts" | "lead_credits" | "new_revenue_products" | "owner_revenue">("contractor_plans");
+  const [activeSubTab, setActiveSubTab] = useState<"contractor_plans" | "job_boosts" | "lead_credits" | "new_revenue_products">("contractor_plans");
   const [billingCycle, setBillingCycle] = useState<"monthly" | "annual">("monthly");
   const [transactions, setTransactions] = useState<MonetizationTransaction[]>(monetizationService.getTransactions());
   const [stats, setStats] = useState<PlatformMonetizationStats>(monetizationService.getPlatformStats(projects, contractors));
@@ -233,24 +233,24 @@ export default function MonetizationHub({
             </p>
           </div>
 
-          {/* Quick Metrics Glance */}
+          {/* User Value & Service Highlights */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 w-full md:w-auto shrink-0 font-mono">
             <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 text-center">
-              <span className="text-[10px] text-zinc-400 font-sans block uppercase font-bold">Platform Gross</span>
-              <span className="text-lg sm:text-xl font-extrabold text-emerald-400">
-                ${stats.platformGrossRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              <span className="text-[10px] text-amber-400 font-sans block uppercase font-bold">Contractor Pro</span>
+              <span className="text-sm sm:text-base font-extrabold text-white">
+                $29.99/mo (0% Fee)
               </span>
             </div>
             <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 text-center">
-              <span className="text-[10px] text-zinc-400 font-sans block uppercase font-bold">Monthly MRR</span>
-              <span className="text-lg sm:text-xl font-extrabold text-amber-400">
-                ${stats.monthlyRecurringRevenue.toLocaleString()}/mo
+              <span className="text-[10px] text-emerald-400 font-sans block uppercase font-bold">Contact Reveal</span>
+              <span className="text-sm sm:text-base font-extrabold text-emerald-300">
+                100% Free ($0)
               </span>
             </div>
             <div className="bg-zinc-900/90 border border-zinc-800 rounded-2xl p-3 text-center col-span-2 sm:col-span-1">
-              <span className="text-[10px] text-zinc-400 font-sans block uppercase font-bold">Pro Pros Active</span>
-              <span className="text-lg sm:text-xl font-extrabold text-sky-400">
-                {stats.activeProContractorsCount} Active
+              <span className="text-[10px] text-sky-400 font-sans block uppercase font-bold">Verified Trades</span>
+              <span className="text-sm sm:text-base font-extrabold text-sky-300">
+                Escrow Protected
               </span>
             </div>
           </div>
@@ -372,20 +372,6 @@ export default function MonetizationHub({
         >
           <Sparkles className="w-4 h-4" />
           <span>✨ New Revenue Channels (Zero Fee Hikes)</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveSubTab("owner_revenue")}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold transition cursor-pointer shrink-0 ${
-            activeSubTab === "owner_revenue"
-              ? "bg-zinc-900 text-amber-300 shadow-sm border border-amber-400/40"
-              : "text-zinc-600 hover:bg-zinc-100"
-          }`}
-          id="tab-owner-revenue"
-        >
-          <TrendingUp className="w-4 h-4" />
-          <span>📊 Platform Owner Financial Ledger</span>
         </button>
       </div>
 
@@ -1422,132 +1408,6 @@ export default function MonetizationHub({
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ========================================================================= */}
-      {/* 5. PLATFORM OWNER REVENUE & FINANCIAL LEDGER */}
-      {/* ========================================================================= */}
-      {activeSubTab === "owner_revenue" && (
-        <div className="space-y-6 animate-in fade-in" id="owner-revenue-view">
-          
-          {/* Executive Overview Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            
-            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between text-zinc-500 text-xs font-bold">
-                <span>Total Collected Revenue</span>
-                <DollarSign className="w-4 h-4 text-emerald-600" />
-              </div>
-              <span className="text-2xl sm:text-3xl font-black text-zinc-950 block font-mono">
-                ${stats.platformGrossRevenue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md font-bold inline-block">
-                +100% Platform Retained
-              </span>
-            </div>
-
-            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between text-zinc-500 text-xs font-bold">
-                <span>Contractor Subscriptions (MRR)</span>
-                <Crown className="w-4 h-4 text-amber-500" />
-              </div>
-              <span className="text-2xl sm:text-3xl font-black text-amber-600 block font-mono">
-                ${stats.monthlyRecurringRevenue.toLocaleString()}/mo
-              </span>
-              <span className="text-[10px] text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md font-bold inline-block">
-                {stats.activeProContractorsCount} Paying Contractors
-              </span>
-            </div>
-
-            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between text-zinc-500 text-xs font-bold">
-                <span>Escrow Platform Commissions</span>
-                <ShieldCheck className="w-4 h-4 text-sky-600" />
-              </div>
-              <span className="text-2xl sm:text-3xl font-black text-sky-700 block font-mono">
-                ${stats.escrowCommissionsTotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-              </span>
-              <span className="text-[10px] text-sky-800 bg-sky-50 px-2 py-0.5 rounded-md font-bold inline-block">
-                3% Automated Take Rate
-              </span>
-            </div>
-
-            <div className="bg-white border border-zinc-200 rounded-2xl p-5 shadow-xs space-y-2">
-              <div className="flex items-center justify-between text-zinc-500 text-xs font-bold">
-                <span>Gross Marketplace Volume (GMV)</span>
-                <TrendingUp className="w-4 h-4 text-indigo-600" />
-              </div>
-              <span className="text-2xl sm:text-3xl font-black text-indigo-900 block font-mono">
-                ${stats.grossMerchandiseValue.toLocaleString()}
-              </span>
-              <span className="text-[10px] text-zinc-600 bg-zinc-100 px-2 py-0.5 rounded-md font-bold inline-block">
-                Total Jobs Processed
-              </span>
-            </div>
-
-          </div>
-
-          {/* Transactions Table */}
-          <div className="bg-white border border-zinc-200 rounded-3xl p-6 shadow-xs space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-100 pb-4">
-              <div>
-                <h3 className="text-base font-extrabold text-zinc-900">Live Financial Ledger & Audit Trail</h3>
-                <p className="text-xs text-zinc-500">Every subscription, boost fee, lead pack, and escrow commission processed.</p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportCSV}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-zinc-300 hover:bg-zinc-50 text-xs font-bold text-zinc-700 transition cursor-pointer"
-                  id="export-csv-btn"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Export CSV</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-zinc-200 text-zinc-400 font-bold uppercase text-[10px]">
-                    <th className="pb-3 px-2">Transaction ID</th>
-                    <th className="pb-3 px-2">Timestamp</th>
-                    <th className="pb-3 px-2">User / Company</th>
-                    <th className="pb-3 px-2">Product Stream</th>
-                    <th className="pb-3 px-2 text-right">Amount</th>
-                    <th className="pb-3 px-2 text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 font-medium text-zinc-700">
-                  {transactions.map((tx) => (
-                    <tr key={tx.id} className="hover:bg-zinc-50/80 transition">
-                      <td className="py-3 px-2 font-mono text-[11px] text-zinc-500">{tx.id}</td>
-                      <td className="py-3 px-2 text-zinc-500">{new Date(tx.timestamp).toLocaleString()}</td>
-                      <td className="py-3 px-2 font-bold text-zinc-900">{tx.userName}</td>
-                      <td className="py-3 px-2">
-                        <span className="inline-block bg-zinc-100 text-zinc-800 text-[10px] font-bold px-2 py-0.5 rounded-md">
-                          {tx.title}
-                        </span>
-                      </td>
-                      <td className="py-3 px-2 text-right font-black font-mono text-emerald-600 text-sm">
-                        +${tx.amount.toFixed(2)}
-                      </td>
-                      <td className="py-3 px-2 text-center">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>Paid</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
         </div>
       )}
 

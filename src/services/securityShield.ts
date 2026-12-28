@@ -128,6 +128,27 @@ class SecurityShieldService {
         metric: "Sanitized 500 Responses",
       },
       {
+        id: "waf",
+        name: "Enterprise WAF & Malicious Probe Firewall",
+        status: "ACTIVE",
+        description: "Deep path inspection blocks directory traversal, SQLi, shell command injection, scanner bots, and Log4j exploits.",
+        metric: "Active WAF Inspection",
+      },
+      {
+        id: "jail",
+        name: "Dynamic IP Auto-Jail & Brute-Force Ban",
+        status: "ACTIVE",
+        description: "Automatically sentences repeat offenders and exploit probes to an immediate 15-minute HTTP 403 firewall ban.",
+        metric: "15-Min Auto-Jail Shield",
+      },
+      {
+        id: "anti_freeze",
+        name: "Non-Blocking UI & Thread Guard",
+        status: "ACTIVE",
+        description: "Polyfilled non-blocking toasts and 25s gateway timeout guard prevent browser execution freeze and memory leaks.",
+        metric: "60 FPS Thread Unlocked",
+      },
+      {
         id: "permissions",
         name: "Permissions & Hardware Access Lockdown",
         status: "ACTIVE",

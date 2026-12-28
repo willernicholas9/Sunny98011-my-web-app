@@ -177,10 +177,21 @@ export interface ProjectMilestone {
   percentage: number; // e.g. 30 (for 30%)
   amount: number;
   status: "pending" | "in_progress" | "submitted" | "approved_released" | "disputed";
+  order?: number;
   proofPhotoUrl?: string;
   contractorNotes?: string;
   submittedAt?: string;
   releasedAt?: string;
+  contractorSignedOff?: boolean;
+  contractorSignedOffBy?: string;
+  contractorSignedOffAt?: string;
+  homeownerSignedOff?: boolean;
+  homeownerSignedOffBy?: string;
+  homeownerSignedOffAt?: string;
+  revisionNotes?: string;
+  revisionRequestedBy?: string;
+  revisionRequestedAt?: string;
+  updatedAt?: string;
 }
 
 export interface InvoiceLineItem {
@@ -287,6 +298,8 @@ export interface CityData {
   zipCode: string;
   lat: number;
   lng: number;
+  population?: number;
+  additionalZips?: string[];
 }
 
 export interface EmailLog {

@@ -255,7 +255,7 @@ function AreaJobsBoardModalComponent({
       if (p.city) citiesSet.add(p.city);
     });
     CITIES.forEach((c) => citiesSet.add(c.name));
-    return Array.from(citiesSet);
+    return Array.from(citiesSet).sort((a, b) => a.localeCompare(b));
   }, [projects, currentCityName]);
 
   // Filtered and sorted projects

@@ -139,8 +139,18 @@ export default function ProjectForm({ onAddProject, onClose, currentUser, initia
     }
   };
 
-  const handleCitySelect = (cityName: string) => {
-    const foundCity = CITIES.find(c => c.name === cityName);
+  const handleCitySelect = (val: string) => {
+    let targetName = val;
+    let targetState = "";
+    if (val.includes("|")) {
+      const parts = val.split("|");
+      targetName = parts[0];
+      targetState = parts[1];
+    }
+    const foundCity = targetState
+      ? CITIES.find((c) => c.name === targetName && c.state === targetState)
+      : CITIES.find((c) => c.name === targetName);
+
     if (foundCity) {
       setCity(foundCity.name);
       setState(foundCity.state);
@@ -149,8 +159,8 @@ export default function ProjectForm({ onAddProject, onClose, currentUser, initia
         setAutoFillFromProfile(false);
       }
     } else {
-      setCity(cityName);
-      if (autoFillFromProfile && currentUser && cityName !== currentUser.city) {
+      setCity(targetName);
+      if (autoFillFromProfile && currentUser && targetName !== currentUser.city) {
         setAutoFillFromProfile(false);
       }
     }
@@ -543,18 +553,18 @@ export default function ProjectForm({ onAddProject, onClose, currentUser, initia
             <div>
               <label className="block text-xs font-bold text-zinc-500 uppercase tracking-wider mb-1.5">Project Specific Location (City/State)</label>
               <select
-                value={city}
+                value={state ? `${city}|${state}` : city}
                 onChange={(e) => handleCitySelect(e.target.value)}
                 className="w-full bg-white border border-zinc-300 rounded-xl px-3 py-2.5 text-sm focus:ring-1 focus:ring-amber-500 focus:outline-hidden transition"
                 id="form-project-city"
               >
                 {CITIES.map((c) => (
-                  <option key={c.zipCode} value={c.name}>
+                  <option key={`${c.state}-${c.name}-${c.zipCode}`} value={`${c.name}|${c.state}`}>
                     {c.name}, {c.state} ({c.zipCode})
                   </option>
                 ))}
-                {!CITIES.some((c) => c.name.toLowerCase() === city.toLowerCase()) && (
-                  <option value={city}>
+                {!CITIES.some((c) => c.name.toLowerCase() === city.toLowerCase() && (!state || c.state.toLowerCase() === state.toLowerCase())) && (
+                  <option value={state ? `${city}|${state}` : city}>
                     {city}, {state} ({zipCode})
                   </option>
                 )}
